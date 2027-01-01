@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NAMGATE | پایش دامنه‌ها</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+body{font-family:Tahoma,sans-serif}
+button[aria-pressed=true]{border-color:#0d9488;background:#ecfdf5}
+</style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+<header class="bg-slate-950 text-white">
+<div class="max-w-6xl mx-auto px-6 py-10">
+<div class="flex justify-between items-center text-teal-300"><b class="tracking-widest">NAMGATE</b><span dir="ltr">Domain Intelligence / 1.5</span></div>
+<h1 class="text-3xl font-bold mt-10">فرصت‌های ثبت دامنه</h1>
+<p class="text-slate-300 mt-3">برای فیلتر کردن نتایج، یک حوزه را انتخاب کنید. درصدها برآورد تقاضای هر حوزه‌اند.</p>
+</div></header>
+<main class="max-w-6xl mx-auto p-6">
+<div id="cards" class="grid grid-cols-2 md:grid-cols-3 gap-3"></div>
+<div class="flex justify-between items-center my-7"><h2 class="font-bold text-lg">دامنه‌های آزاد با امتیاز ۷۵ به بالا</h2>
+<button id="all" class="text-teal-800 underline">همهٔ حوزه‌ها</button></div>
+<p role="status" id="notice" class="text-slate-600 my-4">در حال دریافت داده‌ها…</p>
+<div id="results" class="grid gap-3"></div>
+<p class="mt-6 text-sm text-slate-500">وضعیت مربوط به آخرین بررسی است. پیش از پرداخت، امکان ثبت را دوباره بررسی کنید.</p>
+</main>
+<script>
+const SUPABASE_URL = "YOUR_SUPABASE_URL", SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
+const sectors = {
+ tourism_hospitality:["گردشگری و اقامت",88], fintech_payments:["فین‌تک و پرداخت",85],
+ cloud_saas_ai:["ابر، نرم‌افزار و هوش مصنوعی",84], ev_energy_logistics:["خودروی برقی، انرژی و لجستیک",82],
+ ecommerce_delivery:["تجارت الکترونیک و ارسال",80], streaming_media:["پخش آنلاین و رسانه",74]
+};
+const byId = id => document.getElementById(id);
+const fa = n => n.toLocaleString("fa-IR");
+let data = [], selected = "", message = "در حال دریافت داده‌ها…";
+function render() {
+  const rows = data.filter(x => !selected || x.sector === selected);
+  for (const card of byId("cards").children) card.setAttribute("aria-pressed",card.dataset.key === selected);
+  byId("notice").textContent = message || (rows.length ? fa(rows.length)+" نتیجه" : "دامنه‌ای با این شرایط یافت نشد.");
+  byId("results").replaceChildren();
+  for (const row of rows) {
+    if (!/^[a-z]{5,8}\.(com|ir)$/.test(row.domain)) continue;
+    const item = document.createElement("article");
+    item.className = "flex flex-wrap gap-4 justify-between items-center rounded-xl bg-white border p-5";
+    const name = document.createElement("strong"), info = document.createElement("span"), link = document.createElement("a");
+    name.dir = "ltr";
+    name.textContent = row.domain;
+    info.textContent = (sectors[row.sector]?.[0] || "سایر") + " · امتیاز " + fa(row.score) +
+      (row.checked_at ? " · " + new Date(row.checked_at).toLocaleString("fa-IR") : "");
+    info.className = "text-sm text-slate-600";
+    link.href = row.domain.endsWith(".ir") ? "https://www.nic.ir/Domain_Registration" :
+      "https://www.namecheap.com/domains/registration/results/?domain=" + row.domain;
+    link.target="_blank"; link.rel="noopener noreferrer";
+    link.className="bg-teal-700 text-white rounded-lg px-4 py-2";
+    link.textContent="بررسی و ثبت ↗";
+    item.append(name,info,link);
+    byId("results").append(item);
+  }
+}
+for (const [key,[title,percent]] of Object.entries(sectors)) {
+  const card = document.createElement("button");
+  card.className="bg-white border rounded-xl p-5 text-right hover:border-teal-500";
+  card.dataset.key=key;
+  card.innerHTML='<span class="text-sm">'+title+'</span><b class="block text-2xl mt-3 text-teal-800">'+fa(percent)+'٪</b><div class="mt-3 rounded bg-slate-100"><div class="h-1 rounded bg-teal-500" style="width:'+percent+'%"></div></div>';
+  card.onclick=()=>{ selected=selected===key?"":key; render(); };
+  byId("cards").append(card);
+}
+byId("all").onclick=()=>{selected="";render()};
+async function load() {
+  if (SUPABASE_URL.startsWith("YOUR_") || SUPABASE_ANON_KEY.startsWith("YOUR_")) {
+    message="برای نمایش نتایج، نشانی Supabase و کلید عمومی را در index.html وارد کنید.";
+    return render();
+  }
+  try {
+    for (let offset=0;;) {
+      const res=await fetch(SUPABASE_URL+"/rest/v1/found_domains?select=domain,sector,score,checked_at&score=gte.75&is_available=eq.true&order=score.desc,domain.asc&limit=500&offset="+offset,
+        {headers:{apikey:SUPABASE_ANON_KEY,Authorization:"Bearer "+SUPABASE_ANON_KEY}});
+      if (!res.ok) throw Error();
+      const page=await res.json();
+      data.push(...page);
+      if (page.length<500) break;
+      offset+=page.length;
+    }
+    message="";
+  } catch { message="دریافت اطلاعات کامل نشد. اتصال و تنظیمات Supabase را بررسی کنید."; }
+  render();
+}
+render(); load();
+</script>
+</body></html>

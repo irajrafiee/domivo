@@ -1,0 +1,7 @@
+# NAMGATE Domain Intelligence v1.5
+# هر خط یک دامنه بدون پروتکل. نمونه‌ها را با نام‌های واقعی جایگزین و در Supabase وارد کنید.
+# .com — RDAP https://rdap.org/domain/example.com → events / expiration
+# .ir — WHOIS whois.nic.ir:43 → expire-date
+# انقضا به معنای آزاد شدن قطعی نیست.
+example.com
+example.ir

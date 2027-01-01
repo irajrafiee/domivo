@@ -1,0 +1,12 @@
+.env
+.env.*
+.dev.vars*
+.wrangler/
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+seen.json
+found_domains.csv
+.DS_Store
+*.pem

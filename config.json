@@ -1,0 +1,11 @@
+{
+  "brand": "NAMGATE",
+  "version": "1.5",
+  "extensions": ["com", "ir"],
+  "domain_rules": {
+    "min_length": 5, "max_length": 8,
+    "allow_hyphens": false, "allow_numbers": false
+  },
+  "min_score_alert": 75,
+  "modules": {"sector_opportunities": true, "auto_buy": false}
+}
