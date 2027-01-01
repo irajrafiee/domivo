@@ -1,92 +1,1317 @@
 <!doctype html>
 <html lang="fa" dir="rtl">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>NAMGATE | پایش دامنه‌ها</title>
-<script src="https://cdn.tailwindcss.com"></script>
-<style>
-body{font-family:Tahoma,sans-serif}
-button[aria-pressed=true]{border-color:#0d9488;background:#ecfdf5}
-</style>
-</head>
-<body class="bg-slate-50 text-slate-900">
-<header class="bg-slate-950 text-white">
-<div class="max-w-6xl mx-auto px-6 py-10">
-<div class="flex justify-between items-center text-teal-300"><b class="tracking-widest">NAMGATE</b><span dir="ltr">Domain Intelligence / 1.5</span></div>
-<h1 class="text-3xl font-bold mt-10">فرصت‌های ثبت دامنه</h1>
-<p class="text-slate-300 mt-3">برای فیلتر کردن نتایج، یک حوزه را انتخاب کنید. درصدها برآورد تقاضای هر حوزه‌اند.</p>
-</div></header>
-<main class="max-w-6xl mx-auto p-6">
-<div id="cards" class="grid grid-cols-2 md:grid-cols-3 gap-3"></div>
-<div class="flex justify-between items-center my-7"><h2 class="font-bold text-lg">دامنه‌های آزاد با امتیاز ۷۵ به بالا</h2>
-<button id="all" class="text-teal-800 underline">همهٔ حوزه‌ها</button></div>
-<p role="status" id="notice" class="text-slate-600 my-4">در حال دریافت داده‌ها…</p>
-<div id="results" class="grid gap-3"></div>
-<p class="mt-6 text-sm text-slate-500">وضعیت مربوط به آخرین بررسی است. پیش از پرداخت، امکان ثبت را دوباره بررسی کنید.</p>
-</main>
-<script>
-const SUPABASE_URL = "YOUR_SUPABASE_URL", SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
-const sectors = {
- tourism_hospitality:["گردشگری و اقامت",88], fintech_payments:["فین‌تک و پرداخت",85],
- cloud_saas_ai:["ابر، نرم‌افزار و هوش مصنوعی",84], ev_energy_logistics:["خودروی برقی، انرژی و لجستیک",82],
- ecommerce_delivery:["تجارت الکترونیک و ارسال",80], streaming_media:["پخش آنلاین و رسانه",74]
-};
-const byId = id => document.getElementById(id);
-const fa = n => n.toLocaleString("fa-IR");
-let data = [], selected = "", message = "در حال دریافت داده‌ها…";
-function render() {
-  const rows = data.filter(x => !selected || x.sector === selected);
-  for (const card of byId("cards").children) card.setAttribute("aria-pressed",card.dataset.key === selected);
-  byId("notice").textContent = message || (rows.length ? fa(rows.length)+" نتیجه" : "دامنه‌ای با این شرایط یافت نشد.");
-  byId("results").replaceChildren();
-  for (const row of rows) {
-    if (!/^[a-z]{5,8}\.(com|ir)$/.test(row.domain)) continue;
-    const item = document.createElement("article");
-    item.className = "flex flex-wrap gap-4 justify-between items-center rounded-xl bg-white border p-5";
-    const name = document.createElement("strong"), info = document.createElement("span"), link = document.createElement("a");
-    name.dir = "ltr";
-    name.textContent = row.domain;
-    info.textContent = (sectors[row.sector]?.[0] || "سایر") + " · امتیاز " + fa(row.score) +
-      (row.checked_at ? " · " + new Date(row.checked_at).toLocaleString("fa-IR") : "");
-    info.className = "text-sm text-slate-600";
-    link.href = row.domain.endsWith(".ir") ? "https://www.nic.ir/Domain_Registration" :
-      "https://www.namecheap.com/domains/registration/results/?domain=" + row.domain;
-    link.target="_blank"; link.rel="noopener noreferrer";
-    link.className="bg-teal-700 text-white rounded-lg px-4 py-2";
-    link.textContent="بررسی و ثبت ↗";
-    item.append(name,info,link);
-    byId("results").append(item);
-  }
-}
-for (const [key,[title,percent]] of Object.entries(sectors)) {
-  const card = document.createElement("button");
-  card.className="bg-white border rounded-xl p-5 text-right hover:border-teal-500";
-  card.dataset.key=key;
-  card.innerHTML='<span class="text-sm">'+title+'</span><b class="block text-2xl mt-3 text-teal-800">'+fa(percent)+'٪</b><div class="mt-3 rounded bg-slate-100"><div class="h-1 rounded bg-teal-500" style="width:'+percent+'%"></div></div>';
-  card.onclick=()=>{ selected=selected===key?"":key; render(); };
-  byId("cards").append(card);
-}
-byId("all").onclick=()=>{selected="";render()};
-async function load() {
-  if (SUPABASE_URL.startsWith("YOUR_") || SUPABASE_ANON_KEY.startsWith("YOUR_")) {
-    message="برای نمایش نتایج، نشانی Supabase و کلید عمومی را در index.html وارد کنید.";
-    return render();
-  }
-  try {
-    for (let offset=0;;) {
-      const res=await fetch(SUPABASE_URL+"/rest/v1/found_domains?select=domain,sector,score,checked_at&score=gte.75&is_available=eq.true&order=score.desc,domain.asc&limit=500&offset="+offset,
-        {headers:{apikey:SUPABASE_ANON_KEY,Authorization:"Bearer "+SUPABASE_ANON_KEY}});
-      if (!res.ok) throw Error();
-      const page=await res.json();
-      data.push(...page);
-      if (page.length<500) break;
-      offset+=page.length;
-    }
-    message="";
-  } catch { message="دریافت اطلاعات کامل نشد. اتصال و تنظیمات Supabase را بررسی کنید."; }
-  render();
-}
-render(); load();
-</script>
-</body></html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>مرکز فرماندهی NAMGATE Domain Intelligence v1.5</title>
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap"
+    />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #090f1c;
+        --panel: #111a2b;
+        --sub: #172339;
+        --line: #253249;
+        --text: #eef4ff;
+        --muted: #a2b1ca;
+        --mint: #41e0bb;
+        --blue: #799aff;
+        --gold: #ffbf59;
+        --shadow: #03091533;
+      }
+      :root.light {
+        color-scheme: light;
+        --bg: #f1f5fa;
+        --panel: white;
+        --sub: #edf3fb;
+        --line: #d7e1ef;
+        --text: #172338;
+        --muted: #51637e;
+        --mint: #007d6c;
+        --blue: #365bcc;
+        --gold: #a66300;
+        --shadow: #5870960c;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--text);
+        background:
+          radial-gradient(circle at 85% 0%, #1bd8bc0b, transparent 36%),
+          radial-gradient(var(--line) 0.6px, transparent 0.8px) 0 0/16px 16px,
+          var(--bg);
+        font:
+          14px/1.65 Vazirmatn,
+          Tahoma,
+          sans-serif;
+      }
+      main,
+      header > div {
+        width: min(94%, 1500px);
+        margin: auto;
+      }
+      header {
+        background: color-mix(in srgb, var(--panel) 80%, transparent);
+        border-bottom: 1px solid var(--line);
+      }
+      header > div {
+        min-height: 78px;
+        padding: 13px 0;
+      }
+      .flex,
+      .between,
+      button,
+      .action,
+      .filters,
+      .tag,
+      .legend,
+      .chartbody {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .between {
+        justify-content: space-between;
+      }
+      .wrap,
+      .filters {
+        flex-wrap: wrap;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 21px;
+        letter-spacing: -0.3px;
+      }
+      h2 {
+        font-size: 17px;
+      }
+      h3 {
+        font-size: 15px;
+      }
+      small,
+      .small,
+      .muted {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      button,
+      input,
+      select,
+      .action {
+        font: inherit;
+        color: inherit;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        padding: 8px 13px;
+        min-height: 39px;
+      }
+      button,
+      .action,
+      select {
+        cursor: pointer;
+        justify-content: center;
+        transition: 0.18s;
+        white-space: nowrap;
+        font-size: 13px;
+      }
+      button:hover,
+      .action:hover,
+      select:hover {
+        border-color: var(--mint);
+        color: var(--mint);
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: progress;
+      }
+      button[aria-pressed="true"],
+      .active {
+        color: var(--mint);
+        background: color-mix(in srgb, var(--mint) 9%, var(--panel));
+        border-color: var(--mint);
+      }
+      :focus-visible {
+        outline: 2px solid var(--mint);
+        outline-offset: 2px;
+      }
+      .primary {
+        background: #45e5bd;
+        color: #062e2a;
+        font-weight: 800;
+        border-color: transparent;
+        box-shadow: 0 3px 22px #35ddb517;
+      }
+      .primary:hover {
+        background: #71f1cf;
+        color: #052f28;
+      }
+      .logo {
+        width: 45px;
+        height: 45px;
+      }
+      .icon {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+        vertical-align: middle;
+      }
+      .brand {
+        font: 700 19px Arial;
+        letter-spacing: 1.6px;
+      }
+      .ver {
+        font: 12px monospace;
+        color: var(--mint);
+        background: #28cfad14;
+        border-radius: 6px;
+        padding: 3px 6px;
+      }
+      .status {
+        padding: 18px 0;
+        color: var(--muted);
+        font-size: 13px;
+        gap: 18px;
+      }
+      #connection:before {
+        content: "";
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        background: currentColor;
+        border-radius: 50%;
+        margin-left: 7px;
+        box-shadow: 0 0 9px currentColor;
+      }
+      .ok {
+        color: var(--mint);
+      }
+      .bad {
+        color: #f57985;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 13px;
+      }
+      .box,
+      .sector {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 15px;
+        box-shadow: 0 5px 15px var(--shadow);
+      }
+      .stat {
+        padding: 17px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 5px;
+      }
+      .stat strong {
+        display: block;
+        font-size: 28px;
+        line-height: 1.3;
+        margin-top: 5px;
+        font-weight: 700;
+      }
+      .badge {
+        display: grid;
+        place-items: center;
+        width: 37px;
+        height: 37px;
+        color: var(--c);
+        background: color-mix(in srgb, currentColor 11%, transparent);
+        border-radius: 11px;
+        flex-shrink: 0;
+      }
+      .badge .icon {
+        width: 21px;
+        height: 21px;
+      }
+      .charts {
+        display: grid;
+        grid-template-columns: 1fr 2fr;
+        gap: 14px;
+        margin: 15px 0 24px;
+      }
+      .charts article {
+        padding: 18px 21px;
+        min-width: 0;
+      }
+      .chartbody {
+        justify-content: space-evenly;
+        gap: 6%;
+        margin-top: 12px;
+        min-height: 164px;
+      }
+      #ring {
+        width: 47%;
+        max-width: 164px;
+      }
+      .legend {
+        justify-content: space-between;
+        border-bottom: 1px solid var(--line);
+        padding: 10px 0;
+      }
+      .legend:last-child {
+        border: 0;
+      }
+      .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        display: inline-block;
+        margin-left: 6px;
+      }
+      #bars {
+        height: 170px;
+        margin-top: 8px;
+      }
+      #bars svg {
+        width: 100%;
+        height: 100%;
+        overflow: visible;
+      }
+      .sector {
+        display: block;
+        text-align: right;
+        padding: 15px;
+        white-space: normal;
+        position: relative;
+      }
+      .sector h3 {
+        margin: 10px 0 3px;
+        color: var(--text);
+        font-size: 14px;
+      }
+      .sector p {
+        font-size: 12px;
+        line-height: 1.9;
+        min-height: 46px;
+        color: var(--muted);
+      }
+      .sector:hover {
+        transform: translateY(-2px);
+        border-color: var(--c);
+      }
+      .sector b {
+        color: var(--c);
+        font-size: 17px;
+      }
+      .track {
+        height: 5px;
+        background: var(--line);
+        border-radius: 8px;
+        margin: 12px 0;
+      }
+      .track div {
+        height: 100%;
+        border-radius: 8px;
+        background: var(--c);
+      }
+      #sectors {
+        margin: 12px 0 24px;
+      }
+      .flat,
+      .mini {
+        border: none;
+        background: none;
+        min-height: 30px;
+        padding: 4px;
+        color: var(--muted);
+      }
+      .flat {
+        color: var(--mint);
+      }
+      .filters {
+        padding: 15px 19px;
+        border-top: 1px solid var(--line);
+      }
+      .search {
+        flex: 1;
+        min-width: 205px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        padding: 0 10px;
+        color: var(--muted);
+      }
+      .search input {
+        border: 0;
+        background: none;
+        color: var(--text);
+        padding: 5px 0;
+        width: 100%;
+      }
+      input::placeholder {
+        color: var(--muted);
+      }
+      #ext {
+        gap: 2px;
+        padding: 3px;
+        border-radius: 10px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+      }
+      #ext button {
+        min-height: 31px;
+        padding: 3px 11px;
+        background: none;
+        border-color: transparent;
+      }
+      #ext button[aria-pressed="true"] {
+        background: var(--sub);
+      }
+      input[type="range"] {
+        accent-color: var(--mint);
+        width: 108px;
+        padding: 0;
+        cursor: pointer;
+        direction: ltr;
+      }
+      #star[aria-pressed="true"],
+      .chosen {
+        color: var(--gold);
+      }
+      .results {
+        margin-bottom: 20px;
+        overflow: hidden;
+      }
+      .heading {
+        padding: 16px 20px;
+      }
+      .scroller {
+        overflow: auto;
+        max-height: 680px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        white-space: nowrap;
+        text-align: right;
+        font-size: 13px;
+      }
+      td,
+      th {
+        padding: 13px 11px;
+        border-bottom: 1px solid var(--line);
+      }
+      th {
+        background: var(--sub);
+        color: var(--muted);
+        font-weight: 500;
+        position: sticky;
+        top: 0;
+        z-index: 1;
+      }
+      td:first-child,
+      th:first-child {
+        padding-right: 18px;
+      }
+      tr:hover td {
+        background: color-mix(in srgb, var(--sub) 50%, transparent);
+      }
+      .domain {
+        font: 600 15px monospace;
+        letter-spacing: 0.2px;
+      }
+      .fav {
+        font-size: 22px;
+        line-height: 1;
+      }
+      .action {
+        text-decoration: none;
+        min-height: 30px;
+        padding: 4px 8px;
+        font-size: 12px;
+        color: var(--mint);
+        border-color: color-mix(in srgb, var(--mint) 28%, transparent);
+      }
+      .tag {
+        display: inline-flex;
+        font-weight: bold;
+        background: color-mix(in srgb, currentColor 11%, transparent);
+        border-radius: 7px;
+        padding: 3px 9px;
+      }
+      #toast {
+        position: fixed;
+        bottom: 24px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 10px 20px;
+        background: var(--text);
+        color: var(--bg);
+        border-radius: 10px;
+        z-index: 5;
+      }
+      :empty#toast,
+      :empty#report {
+        display: none;
+      }
+      #report {
+        padding: 12px 16px;
+        margin-bottom: 14px;
+        border-right: 3px solid var(--mint);
+        overflow-wrap: anywhere;
+      }
+      footer {
+        padding-bottom: 32px;
+      }
+      @media (max-width: 1150px) {
+        .grid {
+          grid-template-columns: repeat(3, 1fr);
+        }
+        .charts {
+          grid-template-columns: 2fr 3fr;
+        }
+        .sector p {
+          min-height: 24px;
+        }
+      }
+      @media (max-width: 800px) {
+        .charts {
+          grid-template-columns: 1fr;
+        }
+        .grid {
+          grid-template-columns: repeat(2, 1fr);
+          gap: 9px;
+        }
+        .stat,
+        .sector,
+        .charts article {
+          padding: 12px;
+        }
+        .sector p {
+          min-height: 46px;
+        }
+        h1 {
+          font-size: 17px;
+        }
+        .brand {
+          font-size: 16px;
+        }
+        .actions {
+          width: 100%;
+        }
+        .actions button {
+          flex: auto;
+          padding: 7px;
+          gap: 6px;
+          font-size: 12px;
+        }
+        .status {
+          gap: 7px 15px;
+          font-size: 12px;
+        }
+        .stat strong {
+          font-size: 24px;
+        }
+        .badge {
+          width: 30px;
+          height: 30px;
+        }
+        .heading,
+        .filters {
+          padding: 12px;
+        }
+        .heading button {
+          font-size: 11px;
+        }
+        .heading h2 {
+          font-size: 15px;
+        }
+        .filters select,
+        .filters label {
+          flex: auto;
+        }
+        .search {
+          flex-basis: 100%;
+        }
+        .titleEn {
+          font-size: 11px;
+        }
+        .logo {
+          width: 36px;
+        }
+        .stat small {
+          font-size: 11px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="between wrap">
+        <div class="flex">
+          <svg
+            class="logo"
+            viewBox="0 0 48 48"
+            fill="none"
+            stroke="#38dcb6"
+            stroke-width="2.5"
+          >
+            <path d="M24 2 44 13V35L24 46 4 35V13Z" />
+            <path d="M15 33V15L33 33V15" stroke-width="4" />
+            <circle cx="33" cy="15" r="3" fill="#38dcb6" />
+          </svg>
+          <div>
+            <h1>مرکز فرماندهی <span class="brand">NAMGATE</span></h1>
+            <div dir="ltr" class="small titleEn">
+              Domain Intelligence &nbsp; <span class="ver">v1.5</span>
+            </div>
+          </div>
+        </div>
+        <div class="flex actions">
+          <button id="theme" aria-label="تغییر تم"></button
+          ><button id="refresh">بروزرسانی داده‌ها</button
+          ><button id="scan" class="primary">اجرای اسکن زنده</button>
+        </div>
+      </div>
+    </header>
+    <main>
+      <div class="flex wrap status">
+        <span id="connection" role="status">اتصال به Supabase…</span
+        ><span id="last">آخرین اسکن —</span
+        ><span class="flex" style="margin-right: auto" id="clock"
+          >پایش ساعتی</span
+        >
+      </div>
+      <div class="box" id="report" role="status"></div>
+      <section class="grid" id="stats" aria-label="آمار کل"></section>
+      <section class="charts">
+        <article class="box">
+          <h3>توزیع پسوندها</h3>
+          <div class="chartbody" id="donut"></div>
+        </article>
+        <article class="box">
+          <div class="between">
+            <h3>تعداد دامنه‌ها در هر حوزه</h3>
+            <small>دامنه‌های آزاد</small>
+          </div>
+          <div id="bars"></div>
+        </article>
+      </section>
+      <div class="between">
+        <h2>حوزه‌های پرپتانسیل</h2>
+        <button class="flat" id="showAll">نمایش همه حوزه‌ها</button>
+      </div>
+      <section id="sectors" class="grid"></section>
+      <section class="box results" id="results">
+        <div class="between wrap heading">
+          <div class="flex">
+            <h2>دامنه‌های پیدا‌شده</h2>
+            <span class="tag ok" id="count"></span>
+          </div>
+          <button id="csv">خروجی CSV از نتایج فیلترشده</button>
+        </div>
+        <div class="filters">
+          <label class="flex search" id="searchBox"
+            ><input
+              id="q"
+              type="search"
+              aria-label="جستجو"
+              placeholder="جستجوی دامنه، حوزه یا پسوند…"
+          /></label>
+          <div class="flex" id="ext">
+            <button data-ext="">همه</button
+            ><button data-ext="com" dir="ltr">.com</button
+            ><button data-ext="ir" dir="ltr">.ir</button>
+          </div>
+          <button id="star">★ فقط نشان‌دارها</button>
+          <label class="flex small"
+            >حداقل امتیاز <b class="ok" id="score"></b
+            ><input id="min" type="range" min="0" max="100" value="75"
+          /></label>
+          <select id="sort" aria-label="مرتب‌سازی">
+            <option value="top">بیشترین امتیاز</option>
+            <option value="short">کوتاه‌ترین نام</option>
+            <option value="new">جدیدترین بررسی</option>
+            <option value="alpha">حروف الفبا</option>
+          </select>
+          <button
+            class="mini"
+            id="reset"
+            title="بازنشانی فیلترها"
+            aria-label="بازنشانی فیلترها"
+          ></button>
+        </div>
+        <div class="scroller">
+          <table>
+            <thead>
+              <tr>
+                <th>نشان</th>
+                <th>نام دامنه</th>
+                <th>تلفظ پیشنهادی</th>
+                <th>حوزه و تقاضا</th>
+                <th>امتیاز</th>
+                <th>برندینگ</th>
+                <th>ارزش تخمینی</th>
+                <th>آخرین بررسی</th>
+                <th>ثبت دامنه</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p id="empty" class="heading muted"></p>
+      </section>
+      <footer class="muted">
+        ارزش‌ها تخمینی‌اند و هزینهٔ ثبت را نشان نمی‌دهند. پیش از پرداخت، وضعیت
+        دامنه را دوباره بررسی کنید. داده‌های عمومی از امتیاز ۷۵ شروع می‌شوند.
+      </footer>
+    </main>
+    <div id="toast" role="status"></div>
+    <script>
+      const SUPABASE_URL = "https://vgcnhvdfoowiccezqgfw.supabase.co",
+        SUPABASE_ANON_KEY =
+          "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZnY25odmRmb293aWNjZXpxZ2Z3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczNjcwOTMsImV4cCI6MjExMjk0MzA5M30.KHlGduNI8OjwqladTEpx6Qt4D1SyipvnfopZb9Le3e8";
+      const $ = (id) => document.getElementById(id),
+        fa = (n) => n.toLocaleString("fa-IR"),
+        pct = (n) => fa(n) + "٪";
+      const api = "https://namgate-v15.iraj-rafiee-maz.workers.dev";
+      const paths = {
+        sun: "M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0",
+        moon: "M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z",
+        refresh: "M20 4v6h-6m6 0a8 8 0 1 0-1 7",
+        scan: "M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M2 12h20",
+        csv: "M12 3v12m-5-5 5 5 5-5M3 16v5h18v-5",
+        copy: "M9 9h12v12H9zM15 6V3H3v12h3",
+        search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
+        clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2",
+        globe:
+          "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2q-8 10 0 20 8-10 0-20",
+        layers: "M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5",
+        pin: "M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+        trend: "M2 18l7-7 4 4 9-10m-7 0h7v7",
+        gem: "M3 9l4-6h10l4 6-9 12zM3 9h18M9 9l3 12 3-12-3-6z",
+        fav: "M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z",
+        travel: "M2 8l8 2 7-7q5-2 3 3l-6 7 2 8-2 1-5-7-5 2-2-2 5-3-6-2z",
+        pay: "M3 6h18v14H3zM3 6l14-4v4M21 11h-7v4h7",
+        cloud: "M6 19a5 5 0 0 1 0-10 7 7 0 0 1 14 2 4 4 0 0 1-1 8Z",
+        bolt: "M14 2 4 14h7l-1 8 10-13h-7z",
+        shop: "M2 4h3l3 12h11l3-9H6M10 20h-1m10 0h-1",
+        video: "M3 5h18v14H3zM10 9l5 3-5 3z",
+        reset: "M5 5l14 14M5 19 19 5",
+      };
+      function icon(k) {
+        return (
+          '<svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+          paths[k] +
+          '"/></svg>'
+        );
+      }
+      for (const k of ["scan", "refresh", "clock", "csv", "reset", "searchBox"])
+        $(k).insertAdjacentHTML(
+          "afterbegin",
+          icon(k === "searchBox" ? "search" : k),
+        );
+      const sectors = [
+        [
+          "tourism_hospitality",
+          "گردشگری و اقامت",
+          88,
+          "رزرو آنلاین، نام‌های کوتاه و به‌یادماندنی می‌طلبد.",
+          "travel",
+          "#32d6ba",
+          "گردشگری",
+        ],
+        [
+          "fintech_payments",
+          "فین‌تک و پرداخت",
+          85,
+          "کیف پول و پرداخت سریع به نامی قابل اعتماد نیاز دارند.",
+          "pay",
+          "#709cff",
+          "فین‌تک",
+        ],
+        [
+          "cloud_saas_ai",
+          "ابر و هوش مصنوعی",
+          84,
+          "ابزارهای ابری و هوش مصنوعی به برند جهانی نیاز دارند.",
+          "cloud",
+          "#b28afa",
+          "ابر و هوش مصنوعی",
+        ],
+        [
+          "ev_energy_logistics",
+          "انرژی و لجستیک",
+          82,
+          "شارژ خودرو و حمل‌ونقل پاک بازارهای تازه می‌سازند.",
+          "bolt",
+          "#ffb65c",
+          "انرژی",
+        ],
+        [
+          "ecommerce_delivery",
+          "تجارت و ارسال",
+          80,
+          "نام آسان، پیدا کردن دوبارهٔ فروشگاه را ساده می‌کند.",
+          "shop",
+          "#f381ad",
+          "تجارت",
+        ],
+        [
+          "streaming_media",
+          "پخش و رسانه",
+          74,
+          "نام خوش‌آوا در پادکست و ویدئو بهتر به یاد می‌ماند.",
+          "video",
+          "#4bc5fb",
+          "رسانه",
+        ],
+      ];
+      const sectorFor = (r) =>
+        sectors.find((s) => r.sector === s[0]) || ["", "سایر", 0];
+      const defaults = {
+        q: "",
+        ext: "",
+        star: false,
+        min: 75,
+        sort: "top",
+        sector: "",
+      };
+      let state = { ...defaults, theme: "dark", favs: [] },
+        data = [],
+        filtered = [],
+        timer,
+        ready = false;
+      try {
+        Object.assign(state, JSON.parse(localStorage.getItem("namgate-15")));
+      } catch {}
+      const favs = new Set(state.favs);
+      function save() {
+        try {
+          localStorage.setItem(
+            "namgate-15",
+            JSON.stringify({ ...state, favs: [...favs] }),
+          );
+        } catch {}
+      }
+      function toast(msg) {
+        $("toast").textContent = msg;
+        clearTimeout(timer);
+        timer = setTimeout(() => ($("toast").textContent = ""), 2400);
+      }
+      function theme() {
+        const light = state.theme === "light";
+        document.documentElement.classList.toggle("light", light);
+        $("theme").innerHTML = icon(light ? "moon" : "sun");
+        $("theme").title = light ? "حالت تیره" : "حالت روشن";
+      }
+      function palette(c) {
+        return state.theme === "light"
+          ? "color-mix(in srgb," + c + " 60%,#001c31)"
+          : c;
+      }
+      function stats() {
+        const n = data.length,
+          com = data.filter((r) => r.extension === "com").length,
+          ir = n - com;
+        const values = [
+          ["کل دامنه‌ها", n, "layers", "var(--mint)"],
+          ["آزاد .com", com, "globe", "var(--blue)"],
+          ["آزاد .ir", ir, "pin", "var(--mint)"],
+          [
+            "میانگین امتیاز",
+            n ? +(data.reduce((a, r) => a + r.score, 0) / n).toFixed(1) : "—",
+            "trend",
+            palette("#b98fff"),
+          ],
+          [
+            "ممتاز (۸۵ به بالا)",
+            data.filter((r) => r.score >= 85).length,
+            "gem",
+            palette("#fa82a6"),
+          ],
+          [
+            "نشان‌دارها",
+            data.filter((r) => favs.has(r.domain)).length,
+            "fav",
+            "var(--gold)",
+          ],
+        ];
+        $("stats").innerHTML = values
+          .map(
+            ([label, value, k, c]) =>
+              `<div class="box stat"><div><small>${label}</small><strong>${ready ? fa(value) : "—"}</strong></div><i class="badge" style="--c:${c}">${icon(k)}</i></div>`,
+          )
+          .join("");
+        const ratio = n ? Math.round((com / n) * 100) : 0;
+        $("donut").innerHTML =
+          `<svg id="ring" viewBox="0 0 160 160" aria-label="نسبت پسوندها">
+ <g fill="none" stroke-width="16" transform="rotate(-90 80 80)"><circle cx="80" cy="80" r="67" stroke="${n ? "var(--mint)" : "var(--line)"}"/><circle cx="80" cy="80" r="67" pathLength="100" stroke="var(--blue)" stroke-dasharray="${n ? (com / n) * 100 : 0} 100"/></g>
+ <text x="80" y="82" text-anchor="middle" fill="var(--text)" font-weight="700" font-size="32">${ready ? fa(n) : "—"}</text><text x="80" y="104" text-anchor="middle" fill="var(--muted)" font-size="13">کل دامنه‌ها</text></svg>
+ <div style="flex:1">${["com", "ir"].map((x, i) => `<div class="legend"><span><i class="dot" style="background:var(--${i ? "mint" : "blue"})"></i><b dir="ltr">.${x}</b></span><b>${fa(i ? ir : com)}</b><small>${pct(i && n ? 100 - ratio : ratio)}</small></div>`).join("")}</div>`;
+        const counts = sectors.map(
+          ([id]) => data.filter((r) => r.sector === id).length,
+        );
+        const max = Math.max(4, Math.ceil(Math.max(...counts) / 4) * 4);
+        const width = Math.max(270, $("bars").clientWidth),
+          step = (width - 22) / 6,
+          bw = Math.min(56, step * 0.52);
+        let bars = "";
+        for (let i = 0; i < 5; i++) {
+          const y = 138 - i * 28;
+          bars += `<path d="M22 ${y}H${width}" stroke="var(--line)" stroke-dasharray="4 4"/><text x="9" y="${y + 4}">${fa((max * i) / 4)}</text>`;
+        }
+        $("sectors").innerHTML = sectors
+          .map(([id, title, percent, reason, k, c, label], i) => {
+            const h = (counts[i] / max) * 112,
+              x = width - (i + 0.5) * step;
+            bars += `<defs><linearGradient id="g${i}" x2="0" y2="1"><stop stop-color="${c}"/><stop offset="1" stop-color="${c}" stop-opacity=".48"/></linearGradient></defs><rect x="${x - bw / 2}" y="${138 - h}" width="${bw}" height="${h}" rx="5" fill="url(#g${i})"/><text x="${x}" y="${130 - h}" fill="var(--text)" font-weight="bold">${fa(counts[i])}</text><text x="${x}" y="161">${width < 560 ? ["سفر", "مالی", "ابر", "انرژی", "خرید", "رسانه"][i] : label}</text>`;
+            return `<button class="sector" data-sector="${id}" style="--c:${palette(c)}"><div class="between"><span class="badge">${icon(k)}</span><b>${pct(percent)}</b></div><h3>${title}</h3><p>${reason}</p><div class="track"><div style="width:${percent}%"></div></div><div class="between"><small>تقاضای بازار</small><span>${fa(counts[i])} دامنه</span></div></button>`;
+          })
+          .join("");
+        $("bars").innerHTML =
+          `<svg viewBox="0 0 ${width} 170" font-size="12" text-anchor="middle" fill="var(--muted)">${bars}</svg>`;
+      }
+
+      const lex = {
+        tripzavo: "تریپ‌زاوو",
+        codezavi: "کدزاوی",
+        fundvilo: "فاندویلو",
+        voltvuno: "ولت‌وونو",
+        cartvuno: "کارت‌وونو",
+        castvilo: "کست‌ویلو",
+        fundvia: "فاندویا",
+        rideio: "رایدیو",
+        vidzen: "ویدزن",
+      };
+      const sounds = {
+        tour: "تور",
+        stay: "اِستی",
+        trip: "تریپ",
+        inn: "این",
+        pay: "پِی",
+        fin: "فین",
+        cash: "کش",
+        fund: "فاند",
+        ai: "اِی‌آی",
+        data: "دیتا",
+        code: "کد",
+        bot: "بات",
+        volt: "ولت",
+        ev: "ای‌وی",
+        ride: "راید",
+        eco: "اکو",
+        shop: "شاپ",
+        buy: "بای",
+        cart: "کارت",
+        ship: "شیپ",
+        cast: "کست",
+        play: "پلی",
+        tune: "تیون",
+        vid: "وید",
+        rah: "راه",
+        yar: "یار",
+        nav: "نو",
+        ban: "بان",
+        gasht: "گشت",
+        rooz: "روز",
+        now: "ناو",
+        bin: "بین",
+        go: "گو",
+        joy: "جوی",
+        map: "مپ",
+        hub: "هاب",
+        fly: "فلای",
+        kar: "کار",
+        sada: "ساده",
+        plus: "پلاس",
+        win: "وین",
+        box: "باکس",
+        lab: "لب",
+        net: "نت",
+        kit: "کیت",
+        pad: "پد",
+        mind: "مایند",
+        ro: "رو",
+        bar: "بار",
+        pak: "پاک",
+        sun: "سان",
+        van: "ون",
+        pod: "پاد",
+        run: "ران",
+        gol: "گل",
+        mix: "میکس",
+        art: "آرت",
+        safar: "سفر",
+        arz: "ارز",
+        rial: "ریال",
+        abr: "ابر",
+        web: "وب",
+        kala: "کالا",
+        pik: "پیک",
+        ava: "آوا",
+        film: "فیلم",
+      };
+      function say(n) {
+        if (lex[n]) return lex[n];
+        const a = Object.keys(sounds).find(
+          (w) => n.startsWith(w) && sounds[n.slice(w.length)],
+        );
+        if (a) return sounds[a] + "‌" + sounds[n.slice(a.length)];
+        return [...n]
+          .map(
+            (c) =>
+              [
+                "ا",
+                "ب",
+                "ک",
+                "د",
+                "ِ",
+                "ف",
+                "گ",
+                "ه",
+                "ی",
+                "ج",
+                "ک",
+                "ل",
+                "م",
+                "ن",
+                "و",
+                "پ",
+                "ک",
+                "ر",
+                "س",
+                "ت",
+                "و",
+                "و",
+                "و",
+                "کس",
+                "ی",
+                "ز",
+              ][c.charCodeAt(0) - 97],
+          )
+          .join("");
+      }
+      function price(r) {
+        const s = r.score;
+        if (r.extension === "com")
+          return Math.round(500 * 2 ** ((s - 75) / 10));
+        const short = Math.max(0, 8 - r.base.length);
+        return (
+          100000 *
+          Math.round(
+            s < 85
+              ? Math.min(90, 25 + Math.max(0, s - 75) * 6 + short * 4)
+              : Math.min(250, 80 + (s - 85) * 9 + short * 12),
+          )
+        );
+      }
+      const brand = (s) => (s >= 85 ? "ممتاز" : s >= 80 ? "قوی" : "خوب");
+      const date = (t) =>
+        t
+          ? new Date(t).toLocaleString("fa-IR", {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            })
+          : "—";
+      function links(r) {
+        return r.extension === "ir"
+          ? [["ایرنیک", "https://www.nic.ir/"]]
+          : [
+              [
+                "Namecheap",
+                "https://www.namecheap.com/domains/registration/results/?domain=" +
+                  r.domain,
+              ],
+              [
+                "Dynadot",
+                "https://www.dynadot.com/domain/search?domain=" + r.domain,
+              ],
+            ];
+      }
+      function render() {
+        const q = state.q.toLowerCase().trim();
+        filtered = data.filter(
+          (r) =>
+            (!state.ext || r.extension === state.ext) &&
+            (!state.star || favs.has(r.domain)) &&
+            (!state.sector || state.sector === r.sector) &&
+            r.score >= state.min &&
+            [r.domain, r.sector, sectorFor(r)[1], r.speech]
+              .join(" ")
+              .toLowerCase()
+              .includes(q),
+        );
+        const sort = {
+          top: (a, b) => b.score - a.score,
+          short: (a, b) => a.base.length - b.base.length,
+          new: (a, b) =>
+            Date.parse(b.checked_at || 0) - Date.parse(a.checked_at || 0),
+          alpha: (a, b) => a.domain.localeCompare(b.domain),
+        };
+        filtered.sort(
+          (a, b) => sort[state.sort](a, b) || a.domain.localeCompare(b.domain),
+        );
+        $("count").textContent = fa(filtered.length) + " نتیجه";
+        $("score").textContent = fa(+state.min);
+        $("star").setAttribute("aria-pressed", state.star);
+        for (const b of document.querySelectorAll("[data-ext]"))
+          b.setAttribute("aria-pressed", b.dataset.ext === state.ext);
+        for (const b of document.querySelectorAll("[data-sector]"))
+          b.setAttribute("aria-pressed", b.dataset.sector === state.sector);
+        $("rows").innerHTML = filtered
+          .map((r) => {
+            const [key, title, percent] = sectorFor(r),
+              d = r.domain,
+              s = r.score,
+              color = s >= 85 ? "mint" : s >= 80 ? "blue" : "gold",
+              fav = favs.has(d);
+            return `<tr><td><button class="mini fav ${fav ? "chosen" : ""}" data-fav="${d}" aria-label="نشان ${d}" aria-pressed="${fav}">${fav ? "★" : "☆"}</button></td>
+ <td><div class="flex" dir="ltr"><span class="domain">${r.base}<span class="ok">.${r.extension}</span></span><button class="mini" aria-label="کپی ${d}" title="کپی سریع" data-copy="${d}">${icon("copy")}</button></div></td>
+ <td>${r.speech}</td><td>${title} <small>${key ? pct(percent) : ""}</small></td>
+ <td><span class="tag" style="color:var(--${color})">${fa(s)}</span></td><td style="color:var(--${color})">${brand(s)}</td>
+ <td><b>${fa(price(r))}</b> ${r.unit}</td><td class="muted">${date(r.checked_at)}</td>
+ <td><div class="flex">${links(r)
+   .map(
+     ([name, url]) =>
+       `<a class="action" target="_blank" rel="noopener noreferrer" href="${url}">${name} ↗</a>`,
+   )
+   .join("")}</div></td></tr>`;
+          })
+          .join("");
+        $("csv").disabled = !filtered.length;
+        $("empty").hidden = !!filtered.length;
+        $("empty").textContent = ready
+          ? "دامنه‌ای با این فیلترها پیدا نشد."
+          : "در انتظار داده‌ها…";
+        save();
+      }
+      function sync() {
+        for (const id of ["q", "min", "sort"]) $(id).value = state[id];
+        render();
+      }
+      for (const id of ["q", "min", "sort"])
+        $(id).oninput = (e) => {
+          state[id] = e.target.value;
+          render();
+        };
+      $("ext").onclick = (e) => {
+        if (e.target.dataset.ext !== undefined) {
+          state.ext = e.target.dataset.ext;
+          render();
+        }
+      };
+      $("star").onclick = () => {
+        state.star = !state.star;
+        render();
+      };
+      $("reset").onclick = () => {
+        Object.assign(state, defaults);
+        sync();
+      };
+      $("theme").onclick = () => {
+        state.theme = state.theme === "light" ? "dark" : "light";
+        theme();
+        stats();
+        render();
+      };
+      $("sectors").onclick = (e) => {
+        const id = e.target.closest("button")?.dataset.sector;
+        if (!id) return;
+        state.sector = state.sector === id ? "" : id;
+        render();
+        $("results").scrollIntoView({ behavior: "smooth" });
+      };
+      $("showAll").onclick = () => {
+        state.sector = "";
+        render();
+      };
+      $("rows").onclick = async (e) => {
+        const b = e.target.closest("button");
+        if (!b) return;
+        const { copy, fav } = b.dataset;
+        if (copy) {
+          try {
+            await navigator.clipboard.writeText(copy);
+            toast("کپی شد • " + copy);
+          } catch {
+            toast("مرورگر اجازهٔ کپی نداد");
+          }
+        }
+        if (fav) {
+          if (favs.has(fav)) favs.delete(fav);
+          else favs.add(fav);
+          stats();
+          render();
+        }
+      };
+      $("csv").onclick = () => {
+        const rows = [
+          [
+            "دامنه",
+            "نشان",
+            "تلفظ",
+            "حوزه",
+            "تقاضا (%)",
+            "امتیاز",
+            "برندینگ",
+            "ارزش تخمینی",
+            "واحد",
+            "تاریخ بررسی",
+            "ثبت",
+            "ثبت دوم",
+          ],
+          ...filtered.map((r) => [
+            r.domain,
+            favs.has(r.domain) ? "★" : "",
+            r.speech,
+            sectorFor(r)[1],
+            sectorFor(r)[2],
+            r.score,
+            brand(r.score),
+            price(r),
+            r.unit,
+            r.checked_at,
+            ...links(r).map((x) => x[1]),
+            ...(r.extension === "ir" ? [""] : []),
+          ]),
+        ];
+        const csv = rows
+          .map((row) =>
+            row
+              .map(
+                (cell) => '"' + String(cell ?? "").replaceAll('"', '""') + '"',
+              )
+              .join(","),
+          )
+          .join("\r\n");
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(
+          new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
+        );
+        link.download = "namgate.csv";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 3000);
+      };
+      let generation = 0;
+      async function load() {
+        const current = ++generation;
+        $("refresh").disabled = true;
+        const status = fetch(api + "/status", {
+          signal: AbortSignal.timeout(9000),
+        })
+          .then((r) => r.json())
+          .catch(() => null);
+        try {
+          const list = [];
+          for (let offset = 0; ;) {
+            const res = await fetch(
+              SUPABASE_URL +
+                "/rest/v1/found_domains?select=domain,extension,sector,score,checked_at&is_available=eq.true&order=domain.asc&limit=500&offset=" +
+                offset,
+              {
+                cache: "no-store",
+                headers: {
+                  apikey: SUPABASE_ANON_KEY,
+                  Authorization: "Bearer " + SUPABASE_ANON_KEY,
+                },
+                signal: AbortSignal.timeout(15000),
+              },
+            );
+            if (!res.ok) throw Error();
+            const page = await res.json();
+            list.push(...page);
+            if (page.length < 500) break;
+            offset += page.length;
+          }
+          if (current !== generation) return;
+          data = list
+            .filter(
+              (r) =>
+                /^[a-z]{5,8}\.(com|ir)$/.test(r.domain) &&
+                r.domain.endsWith("." + r.extension),
+            )
+            .map((r) => {
+              const base = r.domain.split(".")[0];
+              return {
+                ...r,
+                base,
+                speech: say(base),
+                unit: r.extension === "com" ? "دلار" : "تومان",
+              };
+            });
+          ready = true;
+          $("connection").className = "ok";
+          $("connection").textContent = "متصل به Supabase";
+          stats();
+          render();
+        } catch {
+          $("connection").className = "bad";
+          $("connection").textContent = "قطع ارتباط با Supabase";
+          if (!ready)
+            $("empty").textContent =
+              "دریافت اطلاعات ناموفق بود. دوباره تلاش کنید.";
+        } finally {
+          $("refresh").disabled = false;
+        }
+        const info = await status;
+        if (current === generation)
+          $("last").textContent = "آخرین اسکن • " + date(info?.finished);
+      }
+      $("refresh").onclick = load;
+      $("scan").onclick = async () => {
+        $("scan").disabled = true;
+        $("report").textContent = "در حال استعلام زندهٔ شش حوزه…";
+        try {
+          const res = await fetch(api + "/scan", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
+            signal: AbortSignal.timeout(100000),
+          });
+          const r = await res.json();
+          if (res.status === 429)
+            $("report").textContent =
+              "اسکن عمومی هر پنج دقیقه یک‌بار اجرا می‌شود. اجرای بعدی از " +
+              date(r.retry);
+          else if (!res.ok) throw Error();
+          else
+            $("report").textContent =
+              fa(r.checked) +
+              " استعلام موفق • " +
+              fa(r.found.length) +
+              " دامنه آزاد • " +
+              fa(r.errors.length) +
+              " خطا " +
+              (r.found.length ? " | " + r.found.join("، ") : "");
+          await load();
+        } catch {
+          $("report").textContent =
+            "نتیجهٔ اسکن دریافت نشد. وضعیت اتصال را بررسی کنید.";
+        } finally {
+          $("scan").disabled = false;
+        }
+      };
+      theme();
+      stats();
+      sync();
+      load();
+      new ResizeObserver(() => {
+        stats();
+        render();
+      }).observe($("bars"));
+      setInterval(() => {
+        if (!document.hidden && !$("scan").disabled) load();
+      }, 120000);
+    </script>
+  </body>
+</html>
