@@ -156,3 +156,46 @@ const batch = [{ domain: "websolo.ir" }, { domain: "websolo.ir" }];
 assert.equal((await reserveAlerts(mockDb, batch, 1)).length, 1);
 assert.equal((await reserveAlerts(mockDb, batch, 2)).length, 0);
 console.log("Passed: pagination, overlap, login wall and repeated alerts");
+const { accountFly } = await import(
+  "data:text/javascript;base64," + Buffer.from(source).toString("base64")
+);
+const envFeed = {
+  FLYNIC_FEED_URL: "https://www.flynic.net/available-domains",
+  FLYNIC_AUTH: "Bearer",
+  FLYNIC_API_KEY: "test",
+};
+const timeFeed = Date.now();
+const account = await accountFly(envFeed, timeFeed, async (url, opts) => {
+  assert.equal(opts.redirect, "manual");
+  assert.equal(opts.headers.Authorization, "Bearer test");
+  const page = Number(new URL(url).searchParams.get("page") || 1);
+  return Response.json({
+    data: [
+      {
+        domain: ["websolo.ir", "biigdata.ir", "example.ir", "namgate.ir"][
+          page - 1
+        ],
+        updated_at: timeFeed - 60000,
+      },
+    ],
+    total: 4,
+    last_page: 4,
+  });
+});
+assert.equal(account.coverage.complete, true);
+assert.equal(account.rows.size, 4);
+const invalid = await accountFly(
+  { ...envFeed, FLYNIC_FEED_URL: "https://flynic.net.example.com" },
+  timeFeed,
+  () => {
+    throw Error();
+  },
+);
+assert.equal(invalid.coverage.read, 0);
+const expired = await accountFly(
+  envFeed,
+  timeFeed,
+  async () => new Response(null, { status: 401 }),
+);
+assert.equal(expired.coverage.reason, "http-401");
+console.log("Passed: account feed, four pages and expired access");

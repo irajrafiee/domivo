@@ -638,8 +638,137 @@ export async function collectFly(time, get = request) {
     },
   };
 }
+function feedPage(text, time) {
+  if (text.trimStart().startsWith("<")) {
+    const counts = text
+      .replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 1776))
+      .match(/([\d,٬]+) دامنه در (\d+) صفحه/);
+    if (!counts) throw Error();
+    return {
+      list: flyRows(text, time),
+      total: Number(counts[1].replace(/[,٬]/g, "")),
+      pages: Number(counts[2]),
+    };
+  }
+  const payload = JSON.parse(text);
+  const data = payload.data ?? payload;
+  const meta = payload.meta ?? data.meta ?? data;
+  const items = Array.isArray(data)
+    ? data
+    : (data.items ?? data.domains ?? data.data);
+  if (!Array.isArray(items)) throw Error();
+  const total = Number(meta.total ?? payload.total ?? items.length);
+  const pages = Number(
+    meta.last_page ??
+      meta.total_pages ??
+      meta.pages ??
+      payload.last_page ??
+      payload.total_pages ??
+      payload.pages ??
+      (items.length ? Math.ceil(total / items.length) : 1),
+  );
+  if (
+    !Number.isSafeInteger(total) ||
+    total < 0 ||
+    !Number.isSafeInteger(pages) ||
+    pages < 1
+  )
+    throw Error();
+  const list = new Map();
+  for (const item of items) {
+    const domain = String(item.domain ?? item.name ?? "").toLowerCase();
+    const raw = item.released_at ?? item.updated_at ?? item.listed_at;
+    const stamp =
+      typeof raw === "number" ? raw * (raw < 1e12 ? 1000 : 1) : Date.parse(raw);
+    if (
+      !/^[a-z0-9-]{1,63}\.ir$/.test(domain) ||
+      !Number.isFinite(stamp) ||
+      stamp > time + 60000
+    )
+      throw Error();
+    if (stamp > time - 86400000) list.set(domain, Math.min(time, stamp));
+  }
+  return { list, total, pages };
+}
+export async function accountFly(env, time, get = request) {
+  const rows = new Map();
+  let total = null,
+    pages = 1,
+    read = 0,
+    reason = null;
+  try {
+    const url = new URL(env.FLYNIC_FEED_URL);
+    if (
+      url.protocol !== "https:" ||
+      url.port ||
+      url.username ||
+      url.password ||
+      !/(^|\.)flynic\.(net|ir)$/.test(url.hostname)
+    )
+      throw Error();
+    const headers = { Accept: "application/json, text/html" };
+    if (env.FLYNIC_API_KEY) {
+      if (env.FLYNIC_AUTH === "X-API-Key")
+        headers["X-API-Key"] = env.FLYNIC_API_KEY;
+      else if (env.FLYNIC_AUTH === "Bearer")
+        headers.Authorization = "Bearer " + env.FLYNIC_API_KEY;
+      else throw Error();
+    }
+    const signal = AbortSignal.timeout(18000);
+    for (let p = 1; p <= pages; p++) {
+      if (p > 1) url.searchParams.set("page", String(p));
+      const res = await get(url.href, {
+        headers,
+        redirect: "manual",
+        signal,
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        reason = "http-" + res.status;
+        break;
+      }
+      const page = feedPage(await res.text(), time);
+      if (p === 1) {
+        total = page.total;
+        pages = page.pages;
+      }
+      if (page.pages !== pages || page.total !== total) {
+        reason = "list-changed";
+        break;
+      }
+      if (total && !page.list.size) {
+        reason = "empty-page";
+        break;
+      }
+      for (const [domain, stamp] of page.list) rows.set(domain, stamp);
+      read++;
+    }
+  } catch {
+    reason = "configuration-or-response";
+  }
+  return {
+    rows,
+    coverage: {
+      source: "account",
+      total,
+      pages,
+      read,
+      unique: rows.size,
+      reason,
+      complete: !reason && read === pages && rows.size === total,
+    },
+  };
+}
+
 async function ingestFly(env, time) {
-  const { rows, coverage } = await collectFly(time);
+  const account = env.FLYNIC_FEED_URL ? await accountFly(env, time) : null;
+  const { rows, coverage } = account?.coverage.read
+    ? account
+    : await collectFly(time);
+  if (!coverage.source) coverage.source = "public";
+  if (account && !account.coverage.read)
+    coverage.accountError = account.coverage.reason;
+
   const db = env.STATUS;
   const ops = [
     db.prepare("DELETE FROM flynic WHERE listed<=?").bind(time - 86400000),
