@@ -687,7 +687,7 @@
         <div id="tabs">
           <button data-tab="picks" aria-pressed="true">
             پیشنهادهای ویژه هوش مصنوعی</button
-          ><button data-tab="expiry">شکار دامنه‌های .ir در آستانه انقضا</button
+          ><button data-tab="expiry">دامنه‌های .ir منقضی و نزدیک انقضا</button
           ><button data-tab="recent">آخرین استعلام‌های جفتی</button>
         </div>
         <p class="heading muted" id="hint"></p>
@@ -1334,6 +1334,32 @@
         tab = location.hash === "#expiry" ? "expiry" : "picks",
         expiring = [],
         recent = [];
+      function expiryCard(r) {
+        const label =
+          {
+            elapsed: "تاریخ انقضا گذشته",
+            soon: "کمتر از ۲۴ ساعت تا انقضا",
+            today: "انقضا امروز • ساعت نامشخص",
+          }[r.stage] || "نامشخص";
+        const at = r.expires_at
+          ? new Date(r.expires_at).toLocaleString("fa-IR", {
+              timeZone: "Asia/Tehran",
+            })
+          : new Date(r.expire_date + "T00:00:00Z").toLocaleDateString("fa-IR", {
+              timeZone: "UTC",
+            });
+        return (
+          '<p><b class="' +
+          (r.stage === "elapsed" ? "bad" : "unsure") +
+          '">' +
+          label +
+          "</b><br>تاریخ انقضا • " +
+          at +
+          " (تهران)<br><small>منبع • " +
+          safe(r.expiry_source || "IRNIC") +
+          "</small></p><p>هنوز ثبت‌شده است. انقضا به معنی امکان ثبت مجدد نیست.</p>"
+        );
+      }
       function extras() {
         for (const b of document.querySelectorAll("[data-tab]"))
           b.setAttribute("aria-pressed", b.dataset.tab === tab);
@@ -1351,7 +1377,7 @@
           tab === "picks"
             ? "انتخاب با قواعد نام‌گذاری، خوش‌آهنگی و کوتاهی نام • امتیاز بالاتر در اولویت است."
             : tab === "expiry"
-              ? "انقضا در کمتر از ۳۰ روز • حداقل امتیاز ۵۰ • انقضا به معنای آزاد شدن نیست."
+              ? "سررسید گذشته یا کمتر از ۲۴ ساعت • تاریخ بدون ساعت فقط تا امروز به وقت تهران • حداقل امتیاز ۵۰"
               : "آخرین بررسی‌ها به تفکیک دو پسوند • وضعیت نامشخص نشانهٔ آزاد بودن نیست.";
         $("coverage").hidden = tab !== "expiry" || !coverage;
         if (coverage) {
@@ -1361,7 +1387,16 @@
             ["بررسی‌شده", c.checked],
             ["بدون تاریخ اعلامی", c.undated],
             ["استعلام نامشخص", c.unknown_count],
-            ["کمتر از ۳۰ روز", expiring.length],
+            ["پاسخ تکمیلی WHOIS.VU", c.relay_checked ?? 0],
+            ["خطای منبع تکمیلی", c.relay_failed ?? 0],
+            [
+              "سررسید گذشته",
+              expiring.filter((x) => x.stage === "elapsed").length,
+            ],
+            [
+              "نزدیک انقضا",
+              expiring.filter((x) => x.stage !== "elapsed").length,
+            ],
           ]
             .map(
               ([label, n]) =>
@@ -1375,10 +1410,10 @@
         }
         $("special").innerHTML = rows
           .map((r) => {
-            const warn = tab === "expiry" && r.days_until_expiry < 30;
+            const warn = tab === "expiry";
             const title = tab === "recent" ? r.base : r.domain;
             return `<div class="insight ${warn ? "urgent" : ""}"><div class="between"><strong dir="ltr" class="domain">${safe(title)}</strong>${tab === "recent" ? "" : '<span class="tag ok">' + fa(r.score) + " / ۱۰۰</span>"}</div>
- ${tab === "picks" ? '<div class="small">' + safe(r.word_origin || "ترکیبی") + " • " + sectorFor(r)[1] + "</div><p>" + safe(r.ai_note) + "</p>" : tab === "expiry" ? '<p class="' + (warn ? "unsure" : "") + '">' + (warn ? "هشدار • " : "") + fa(r.days_until_expiry) + " روز تا انقضا • " + new Date(r.expire_date + "T00:00:00Z").toLocaleDateString("fa-IR", { timeZone: "UTC" }) + "</p>" : ""}
+ ${tab === "picks" ? '<div class="small">' + safe(r.word_origin || "ترکیبی") + " • " + sectorFor(r)[1] + "</div><p>" + safe(r.ai_note) + "</p>" : tab === "expiry" ? expiryCard(r) : ""}
  ${pairLinks(r)}<small>بررسی • ${date(r.checked_at)}</small></div>`;
           })
           .join("");
@@ -1387,7 +1422,7 @@
           : !ready
             ? "در انتظار اتصال…"
             : tab === "expiry"
-              ? "هنوز انقضای کمتر از ۳۰ روز تأیید نشده است. برای دامنه‌های بدون تاریخ اعلامی، زمان انقضا مشخص نیست."
+              ? "فعلاً سررسید گذشته یا نزدیک تأیید نشده است. دامنه‌های بدون تاریخ معتبر در این بخش فهرست نمی‌شوند."
               : tab === "picks"
                 ? "هنوز پیشنهاد واجد شرایطی ثبت نشده است."
                 : "هنوز اسکن جفتی ثبت نشده است.";

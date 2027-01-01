@@ -9,7 +9,17 @@ const source = readFileSync("worker.js", "utf8")
     'import config from "./config.json";',
     "const config=" + readFileSync("config.json", "utf8") + ";",
   );
-const { persian, generate, days, expiring, pair, expiryInfo } = await import(
+const {
+  persian,
+  generate,
+  days,
+  expiring,
+  pair,
+  expiryInfo,
+  stage,
+  expiryMessage,
+  parseRelay,
+} = await import(
   "data:text/javascript;base64," + Buffer.from(source).toString("base64")
 );
 const roots = new Set();
@@ -29,15 +39,41 @@ const row = {
   days_until_expiry: 29,
   expire_date: "2027-02-04",
 };
-assert(expiring(row));
+const time = Date.parse("2027-02-04T14:00:00Z");
+assert.equal(stage(row, time), "today");
+assert.equal(stage(row, time + 7 * 3600000), "elapsed");
+assert.equal(stage({ ...row, expire_date: "2027-02-05" }, time), null);
+assert.equal(stage({ ...row, expires_at: "2027-02-05T14:00:00Z" }, time), null);
+assert.equal(
+  stage({ ...row, expires_at: "2027-02-05T13:59:59Z" }, time),
+  "soon",
+);
+const sent = {
+  ...row,
+  notified_expiry: row.expire_date,
+  notified_stage: "today",
+};
+assert(!expiring(sent, time));
+assert(expiring(sent, time + 86400000));
 for (const fields of [
   { score: 49 },
-  { days_until_expiry: 30 },
-  { days_until_expiry: -1 },
-  { notified_expiry: row.expire_date },
   { ir_status: "unknown" },
+  { ir_status: "available" },
+  { expire_date: null },
 ])
-  assert(!expiring({ ...row, ...fields }));
+  assert(!expiring({ ...row, ...fields }, time));
+assert.match(
+  expiryMessage({ ...row, expiry_source: "IRNIC" }, time),
+  /ساعت نامشخص/,
+);
+const relay = {
+  domain: row.domain,
+  available: "no",
+  whois: "domain: sample.ir\nexpire-date: 2027-02-04\nsource: IRNIC",
+};
+assert.equal(parseRelay(relay, row.domain).expire_date, row.expire_date);
+assert.equal(parseRelay(relay, "wrong.ir"), null);
+assert.equal(parseRelay({ ...relay, available: "yes" }, row.domain), null);
 const env = {
   STATUS: { prepare: () => ({ bind: () => ({ run: () => {} }) }) },
 };

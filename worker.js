@@ -9,13 +9,17 @@ export function expiryInfo(body) {
     ),
   ].sort();
   const match = body.match(
-    /^(expire-date|expiry-date|expiration date|registry expiry date|expires|expires-on):[ \t]*(\d{4}[-/]\d{2}[-/]\d{2})(?:[T \t].*)?\r?$/im,
+    /^(expire-date|expiry-date|expiration date|registry expiry date|expires|expires-on):[ \t]*(\d{4}[-/]\d\d[-/]\d\d)([T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d))?[ \t]*\r?$/im,
   );
   const date = match?.[2].replaceAll("/", "-");
-  const valid = days(date, Date.now()) !== null;
+  const stamp = match?.[3] ? Date.parse(date + "T" + match[3].slice(1)) : null;
+  const valid =
+    days(date, Date.now()) !== null &&
+    (stamp === null || Number.isFinite(stamp));
   return {
-    expire_date: valid ? date : null,
-    expiry_source: valid ? match[1].toLowerCase() : null,
+    expire_date: valid ? (stamp === null ? date : tehranDay(stamp)) : null,
+    expires_at: valid && stamp !== null ? new Date(stamp).toISOString() : null,
+    expiry_source: valid ? "IRNIC" : null,
     registry_fields: fields.join(","),
   };
 }
@@ -317,16 +321,129 @@ export function days(date, time) {
     return null;
   return stamp / day - Math.floor(time / day);
 }
-export function expiring(row) {
-  return (
-    row.domain.endsWith(".ir") &&
-    row.score >= 50 &&
-    row.ir_status === "registered" &&
-    row.days_until_expiry !== null &&
-    row.days_until_expiry >= 0 &&
-    row.days_until_expiry < 30 &&
-    row.notified_expiry !== row.expire_date
+const fa = (n) => n.toLocaleString("fa-IR");
+const tehranDay = (time) =>
+  new Date(time + 12600000).toISOString().slice(0, 10);
+export function stage(row, now = Date.now()) {
+  if (
+    !row.domain.endsWith(".ir") ||
+    row.ir_status !== "registered" ||
+    !(row.score >= 50) ||
+    days(row.expire_date, now) === null
+  )
+    return null;
+  if (row.expires_at) {
+    const remaining = Date.parse(row.expires_at) - now;
+    return remaining <= 0 ? "elapsed" : remaining < day ? "soon" : null;
+  }
+  const today = tehranDay(now);
+  return row.expire_date < today
+    ? "elapsed"
+    : row.expire_date === today
+      ? "today"
+      : null;
+}
+export function expiring(row, now = Date.now()) {
+  const current = stage(row, now);
+  return Boolean(
+    current &&
+    (row.notified_expiry !== row.expire_date || row.notified_stage !== current),
   );
+}
+export function parseRelay(data, dom) {
+  if (
+    data.domain?.toLowerCase() !== dom ||
+    data.available !== "no" ||
+    typeof data.whois !== "string"
+  )
+    return null;
+  const body = data.whois;
+  if (
+    !/^source:[ \t]*IRNIC\s*$/im.test(body) ||
+    body.match(/^domain:[ \t]*(\S+)/im)?.[1].toLowerCase() !== dom ||
+    /rate limit|quota|too many|access denied/i.test(body)
+  )
+    return null;
+  return expiryInfo(body);
+}
+async function supplement(w, s, now) {
+  const meta = {
+    supplement_at: w.supplement_at || null,
+    supplement_status: w.supplement_status || null,
+  };
+  if (
+    !w.auto_added ||
+    !w.domain.endsWith(".ir") ||
+    s.ir.status !== "registered" ||
+    s.ir.date
+  )
+    return meta;
+  const ttl = w.supplement_status === "no_date" ? 86400000 : 3600000;
+  if (
+    w.supplement_status !== "dated" &&
+    now - Date.parse(w.supplement_at) < ttl
+  )
+    return meta;
+  meta.supplement_at = new Date(now).toISOString();
+  try {
+    const res = await fetch(
+      "https://api.whois.vu/?q=" + encodeURIComponent(w.domain),
+      { signal: AbortSignal.timeout(5500), redirect: "manual" },
+    );
+    if (!res.ok) throw Error();
+    const info = parseRelay(await res.json(), w.domain);
+    if (!info) throw Error();
+    meta.supplement_status = info.expire_date ? "dated" : "no_date";
+    if (info.expire_date) {
+      s.ir.date = info.expire_date;
+      s.ir.instant = info.expires_at;
+      s.ir.source = "IRNIC / WHOIS.VU";
+    }
+  } catch {
+    meta.supplement_status = "unavailable";
+  }
+  return meta;
+}
+const dual = (r) =>
+  "🇮🇷 .ir " +
+  statusText(r.ir_status) +
+  "  |  🌐 .com " +
+  statusText(r.com_status);
+function statusText(status) {
+  return status === "registered"
+    ? "ثبت‌شده"
+    : status === "available"
+      ? "آزاد"
+      : "نامشخص";
+}
+export function expiryMessage(row, now) {
+  const state = stage(row, now);
+  const title =
+    state === "elapsed"
+      ? "🔴 تاریخ انقضا گذشته است"
+      : state === "soon"
+        ? "🟠 کمتر از ۲۴ ساعت تا انقضا"
+        : "🟡 انقضا امروز است (ساعت نامشخص)";
+  const when = row.expires_at
+    ? new Date(row.expires_at).toLocaleString("fa-IR", {
+        timeZone: "Asia/Tehran",
+      })
+    : new Date(row.expire_date + "T00:00:00Z").toLocaleDateString("fa-IR", {
+        timeZone: "UTC",
+      });
+  return [
+    "<b>NAMGATE | پایش انقضای دامنه</b>",
+    "",
+    "<code>" + row.domain + "</code>",
+    "<b>" + title + "</b>",
+    dual(row),
+    "📅 تاریخ انقضا • " + when + " (تهران)",
+    "⭐ امتیاز سرمایه‌گذاری • " + fa(row.score) + " از ۱۰۰",
+    "منبع • " + row.expiry_source,
+    "",
+    "دامنه هنوز ثبت‌شده است. انقضا به معنای امکان ثبت مجدد نیست.",
+    '<a href="https://www.nic.ir/">ایرنیک</a>  ·  <a href="https://namgate-v15.pages.dev/#expiry">مشاهدهٔ پایش</a>',
+  ].join("\n");
 }
 async function notify(env, text) {
   const res = await request(
@@ -354,6 +471,7 @@ async function lookup(base, ext, env, blocked) {
       date: r.expire_date,
       fields: r.registry_fields,
       source: r.expiry_source,
+      instant: r.expires_at,
     };
   } catch (e) {
     const delay = /429|rate|quota/i.test(e.message) ? 900000 : 60000;
@@ -383,7 +501,8 @@ function investment(job, ext) {
 async function watch(env, w, s, now) {
   const dom = w.domain;
   const score = w.investment_score ?? scoreDomain(dom);
-  const irDate = days(s.ir.date, now);
+  const meta = await supplement(w, s, now);
+  const irDate = days(s.ir.date, now + 12600000);
   const row = {
     domain: dom,
     score,
@@ -393,6 +512,9 @@ async function watch(env, w, s, now) {
     expire_date: irDate === null ? null : s.ir.date,
     days_until_expiry: irDate,
     notified_expiry: w.notified_expiry,
+    notified_stage: w.notified_stage ?? null,
+    expires_at: s.ir.instant ?? null,
+    ...meta,
     registry_fields: s.ir.fields ?? null,
     expiry_source: s.ir.source ?? null,
   };
@@ -402,6 +524,10 @@ async function watch(env, w, s, now) {
   if (w.native) {
     const {
       notified_expiry,
+      notified_stage,
+      expires_at,
+      supplement_at,
+      supplement_status,
       domain,
       registry_fields,
       expiry_source,
@@ -412,7 +538,7 @@ async function watch(env, w, s, now) {
     patch.is_available =
       state.status === "unknown" ? null : state.status === "available";
     patch.expire_date = days(state.date, now) === null ? null : state.date;
-    patch.days_until_expiry = days(state.date, now);
+    patch.days_until_expiry = ext === "ir" ? irDate : days(state.date, now);
     await database(
       env,
       "namgate_v15_watchlist?domain=eq." + dom,
@@ -420,19 +546,9 @@ async function watch(env, w, s, now) {
       patch,
     );
   }
-  if (expiring(row)) {
-    await notify(
-      env,
-      "<b>هشدار انقضای ایرنیک</b> • " +
-        dom +
-        "\nامتیاز " +
-        score +
-        " از ۱۰۰ • " +
-        irDate +
-        " روز تا " +
-        row.expire_date +
-        '\n<a href="https://www.nic.ir/">ایرنیک</a> • انقضا تضمین آزاد شدن نیست.',
-    );
+  if (expiring(row, now)) {
+    await notify(env, expiryMessage(row, now));
+    row.notified_stage = stage(row, now);
     row.notified_expiry = row.expire_date;
     await save();
     return 1;
@@ -463,7 +579,7 @@ export async function run(env, time, manual = false) {
   const pick = persian(slot);
   jobs.set(pick.base, pick);
   for (const [index, w] of queue.entries()) {
-    if (index > 0 && w.checked_at) break;
+    if (index > 0 && (index >= 3 || w.supplement_at || !w.auto_added)) break;
     const base = w.domain.split(".")[0];
     jobs.set(base, {
       ...(jobs.get(base) || { base, sector: w.sector, private: true }),
@@ -551,23 +667,22 @@ export async function run(env, time, manual = false) {
         const price =
           estimate(r.score, r.domain).toLocaleString("fa-IR") +
           (r.extension === "ir" ? " تومان" : " دلار");
-        return (
-          "<b>" +
-          r.domain +
-          "</b> • " +
-          (r.word_origin || "ترکیبی") +
-          " • " +
-          r.score +
-          " از ۱۰۰\n" +
-          price +
-          ' • <a href="' +
-          r.registrar_url +
-          '">بررسی و ثبت</a>'
-        );
+        return [
+          "🟢 <code>" + r.domain + "</code>  •  <b>آزاد در زمان بررسی</b>",
+          dual(r),
+          "⭐ " +
+            fa(r.score) +
+            " از ۱۰۰  ·  " +
+            branding(r.score) +
+            "  ·  " +
+            (r.word_origin || "ترکیبی"),
+          "💰 ارزش تخمینی • " + price,
+          '<a href="' + r.registrar_url + '">بررسی و ثبت</a>',
+        ].join("\n");
       })
       .join("\n\n");
     try {
-      await notify(env, "<b>NAMGATE • فرصت‌های ثبت</b>\n" + text);
+      await notify(env, "<b>NAMGATE | فرصت‌های ثبت</b>\n\n" + text);
       result.alerts++;
       await save(pending.map((r) => ({ ...r, alert_sent: true })));
     } catch {
