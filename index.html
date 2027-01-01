@@ -700,6 +700,14 @@
         ></div>
         <div id="special"></div>
         <p id="none" class="muted"></p>
+        <div id="archive" hidden style="padding:0 18px 20px">
+          <div class="between flex wrap"><h3 id="archiveCount"></h3>
+          <input id="archiveSearch" type="search" placeholder="جستجو در فهرست فلای‌نیک" aria-label="جستجوی دامنه فلای‌نیک"></div>
+          <p class="muted">نام‌های دیده‌شده در ۲۴ ساعت اخیر • فقط موارد دارای تأیید تازهٔ ایرنیک آزاد نمایش داده می‌شوند.</p>
+          <div style="max-height:440px;overflow:auto"><table style="min-width:620px;width:100%">
+            <thead style="position:sticky;top:0;background:var(--panel);z-index:1"><tr><th>دامنه</th><th>به‌روزرسانی تقریبی منبع</th><th>امتیاز</th><th>وضعیت ایرنیک</th><th>بررسی</th></tr></thead>
+            <tbody id="archiveRows"></tbody></table></div>
+        </div>
       </section>
       <div class="between">
         <h2>حوزه‌های پرپتانسیل</h2>
@@ -1362,7 +1370,20 @@
           "</small></p><p>هنوز ثبت‌شده است. انقضا به معنی امکان ثبت مجدد نیست.</p>"
         );
       }
+      function renderFly(){
+        $("archive").hidden=tab!=="flynic"||!fly?.archive;
+        if($("archive").hidden)return;
+        const q=$("archiveSearch").value.trim().toLowerCase();
+        const matches=fly.archive.filter(r=>r.domain.includes(q));
+        $("archiveCount").textContent="فهرست فلای‌نیک • "+fa(matches.length)+" از "+fa(fly.archive.length);
+        $("archiveRows").innerHTML=matches.map(r=>{
+          const status=r.status==="available"?"آزاد":r.status==="registered"?"ثبت‌شده":r.checked?"نیازمند بازبینی":"بررسی نشده";
+          return `<tr><td dir="ltr" class="domain">${safe(r.domain)}</td><td>${date(r.listed)}</td><td>${r.eligible?fa(r.score):"خارج از معیار"}</td><td class="${r.status==="available"?"ok":"muted"}">${status}</td><td><a href="https://www.nic.ir/" target="_blank" rel="noopener noreferrer">ایرنیک ↗</a></td></tr>`;
+        }).join("");
+      }
+      $("archiveSearch").oninput=renderFly;
       function extras() {
+        renderFly();
         for (const b of document.querySelectorAll("[data-tab]"))
           b.setAttribute("aria-pressed", b.dataset.tab === tab);
         const picks = [
@@ -1522,7 +1543,7 @@
           if (extra) {
             [expiring, recent, [coverage]] = extra;
             extras();
-          } else {
+          } else if(tab==="flynic"){extras();} else {
             $("coverage").hidden = true;
             $("special").replaceChildren();
             $("none").textContent = "دریافت بخش‌های ویژه ناموفق بود.";

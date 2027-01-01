@@ -760,6 +760,24 @@ export async function accountFly(env, time, get = request) {
   };
 }
 
+function archiveFly(db, rows) {
+  const entries = Array.from(rows, ([domain, listed]) => [
+    domain,
+    listed,
+    allowed(domain) ? scoreDomain(domain) : 0,
+  ]);
+  const ops = [];
+  for (let i = 0; i < entries.length; i += 200) {
+    ops.push(
+      db
+        .prepare(
+          "INSERT OR IGNORE INTO flynic(domain,listed,score) SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]') FROM json_each(?)",
+        )
+        .bind(JSON.stringify(entries.slice(i, i + 200))),
+    );
+  }
+  return ops;
+}
 async function ingestFly(env, time) {
   const account = env.FLYNIC_FEED_URL ? await accountFly(env, time) : null;
   const { rows, coverage } = account?.coverage.read
@@ -773,16 +791,7 @@ async function ingestFly(env, time) {
   const ops = [
     db.prepare("DELETE FROM flynic WHERE listed<=?").bind(time - 86400000),
   ];
-  for (const [domain, listed] of rows) {
-    if (allowed(domain))
-      ops.push(
-        db
-          .prepare(
-            "INSERT OR IGNORE INTO flynic(domain,listed,score) VALUES(?,?,?)",
-          )
-          .bind(domain, listed, scoreDomain(domain)),
-      );
-  }
+  ops.push(...archiveFly(db, rows));
   ops.push(
     db
       .prepare(
@@ -855,7 +864,7 @@ export async function run(env, time, manual = false) {
   if (!manual) {
     if (!blocked.has("ir")) {
       fly = await env.STATUS.prepare(
-        "SELECT domain FROM flynic WHERE listed>? AND checked<? AND score>=? ORDER BY checked,score DESC,listed DESC LIMIT 1",
+        "SELECT domain FROM flynic WHERE listed>? AND checked<? AND score>0 AND score>=? ORDER BY checked,score DESC,listed DESC LIMIT 1",
       )
         .bind(time - 86400000, time - 3600000, min)
         .first();
@@ -1100,15 +1109,7 @@ async function browserFeed(req, env) {
     complete: items.size === rows.length,
   };
   const ops = [];
-  for (const [domain, listed] of items)
-    if (allowed(domain))
-      ops.push(
-        db
-          .prepare(
-            "INSERT OR IGNORE INTO flynic(domain,listed,score) VALUES(?,?,?)",
-          )
-          .bind(domain, listed, scoreDomain(domain)),
-      );
+  ops.push(...archiveFly(db, items));
   ops.push(
     db
       .prepare(
@@ -1157,7 +1158,17 @@ export default {
         const browser = await env.STATUS.prepare(
           "SELECT started,summary FROM scans WHERE kind='fly-browser'",
         ).first();
+        const archive = await env.STATUS.prepare(
+          "SELECT domain,listed,score,checked,status FROM flynic WHERE listed>? ORDER BY listed DESC, domain",
+        )
+          .bind(cutoff)
+          .all();
         return json({
+          archive: archive.results.map((r) => ({
+            ...r,
+            eligible: allowed(r.domain),
+            status: r.checked > Date.now() - 7200000 ? r.status : "unknown",
+          })),
           browser: browser
             ? { at: browser.started, ...JSON.parse(browser.summary) }
             : null,
