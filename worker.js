@@ -459,7 +459,11 @@ async function notify(env, text) {
       }),
     },
   );
-  if (!res.ok || !(await res.json()).ok) throw Error("Telegram failed");
+  const reply = await res.json();
+  if (!res.ok || !reply.ok)
+    throw Error(
+      reply.ok === false ? "Telegram rejected" : "Telegram uncertain",
+    );
 }
 async function lookup(base, ext, env, blocked) {
   if (blocked.has(ext)) return { status: "unknown", paused: true };
@@ -559,29 +563,127 @@ async function watch(env, w, s, now) {
 export function flyRows(html, now) {
   const rows = new Map();
   for (const [tr] of html.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi)) {
-    const domain = tr.match(/href="https:\/\/www\.flynic\.net\/domain\/([a-z0-9-]+\.ir)"/i)?.[1]?.toLowerCase();
-    const age = tr.replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).match(/<td>\s*(\d+)\s+(ثانیه|دقیقه|ساعت) پیش\s*<\/td>/);
+    const domain = tr
+      .match(
+        /href="https:\/\/www\.flynic\.net\/domain\/([a-z0-9-]+\.ir)"/i,
+      )?.[1]
+      ?.toLowerCase();
+    const age = tr
+      .replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 1776))
+      .match(/<td>\s*(\d+)\s+(ثانیه|دقیقه|ساعت) پیش\s*<\/td>/);
     if (!domain || !age) continue;
-    const seconds = Number(age[1])*({ثانیه:1,دقیقه:60,ساعت:3600}[age[2]]);
-    if(seconds<86400) rows.set(domain,now-seconds*1000);
+    const seconds =
+      Number(age[1]) * { ثانیه: 1, دقیقه: 60, ساعت: 3600 }[age[2]];
+    if (seconds < 86400) rows.set(domain, now - seconds * 1000);
   }
   return rows;
 }
-async function ingestFly(env,time){
-  const res=await request("https://www.flynic.net/available-domains",{redirect:"manual",headers:{"User-Agent":"NAMGATE/1.5 (+https://namgate-v15.pages.dev)","Accept":"text/html"},signal:AbortSignal.timeout(6000)});
-  if(!res.ok) throw Error("http-"+res.status);
-  const rows=flyRows(await res.text(),Math.min(time,Date.parse(res.headers.get("date"))||time));
-  if(!rows.size) throw Error("format");
-  const db=env.STATUS;
-  const ops=[db.prepare("DELETE FROM flynic WHERE listed<=?").bind(time-86400000)];
-  for(const [domain,listed] of rows){
-    if(allowed(domain)&&listed>time-86400000)
-      ops.push(db.prepare("INSERT OR IGNORE INTO flynic(domain,listed,score) VALUES(?,?,?)").bind(domain,listed,scoreDomain(domain)));
+export async function collectFly(time, get = request) {
+  const root = "https://www.flynic.net/available-domains";
+  const rows = new Map();
+  let total = null,
+    pages = 1,
+    read = 0,
+    reason = null;
+  const signal = AbortSignal.timeout(10000);
+  for (let page = 1; page <= pages; page++) {
+    try {
+      const res = await get(page === 1 ? root : root + "?page=" + page, {
+        redirect: "manual",
+        headers: {
+          "User-Agent": "NAMGATE/1.5 (+https://namgate-v15.pages.dev)",
+          Accept: "text/html",
+        },
+        signal,
+      });
+      if (!res.ok) {
+        reason = "http-" + res.status;
+        break;
+      }
+      const html = await res.text();
+      if (page === 1) {
+        const counts = html
+          .replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 1776))
+          .match(/([\d,٬]+) دامنه در (\d+) صفحه/);
+        if (counts) {
+          total = Number(counts[1].replace(/[,٬]/g, ""));
+          pages = Number(counts[2]);
+        }
+      }
+      const list = flyRows(
+        html,
+        Math.min(time, Date.parse(res.headers.get("date")) || time),
+      );
+      if (!list.size && total !== 0) {
+        reason = html.includes("ادامه لیست") ? "login-required" : "no-rows";
+        break;
+      }
+      read++;
+      for (const [domain, listed] of list)
+        if (listed > time - 86400000) rows.set(domain, listed);
+    } catch {
+      reason = "fetch-failed";
+      break;
+    }
   }
-  ops.push(db.prepare("INSERT OR REPLACE INTO scans(kind,started,summary) VALUES('fly-feed',?,?)").bind(time,String(rows.size)));
-  await db.batch(ops);
+  return {
+    rows,
+    coverage: {
+      total,
+      pages,
+      read,
+      unique: rows.size,
+      reason,
+      complete: !reason && read === pages && rows.size === total,
+    },
+  };
 }
-
+async function ingestFly(env, time) {
+  const { rows, coverage } = await collectFly(time);
+  const db = env.STATUS;
+  const ops = [
+    db.prepare("DELETE FROM flynic WHERE listed<=?").bind(time - 86400000),
+  ];
+  for (const [domain, listed] of rows) {
+    if (allowed(domain))
+      ops.push(
+        db
+          .prepare(
+            "INSERT OR IGNORE INTO flynic(domain,listed,score) VALUES(?,?,?)",
+          )
+          .bind(domain, listed, scoreDomain(domain)),
+      );
+  }
+  ops.push(
+    db
+      .prepare(
+        "INSERT OR REPLACE INTO scans(kind,started,summary) VALUES('fly-attempt',?,?)",
+      )
+      .bind(time, JSON.stringify(coverage)),
+  );
+  if (coverage.read)
+    ops.push(
+      db
+        .prepare(
+          "INSERT OR REPLACE INTO scans(kind,started,summary) VALUES('fly-feed',?,?)",
+        )
+        .bind(time, String(rows.size)),
+    );
+  for (let i = 0; i < ops.length; i += 75) await db.batch(ops.slice(i, i + 75));
+}
+export async function reserveAlerts(db, rows, time) {
+  if (!rows.length) return [];
+  const claims = await db.batch(
+    rows.map((r) =>
+      db
+        .prepare(
+          "INSERT OR IGNORE INTO domain_alerts(domain,claimed,state) VALUES(?,?,'pending')",
+        )
+        .bind(r.domain, time),
+    ),
+  );
+  return rows.filter((_, i) => claims[i].meta.changes === 1);
+}
 export async function run(env, time, manual = false) {
   const slot = Math.floor(time / 60000) + (manual ? 37 : 0),
     min = Number(env.MIN_SCORE_ALERT || config.min_score_alert);
@@ -621,16 +723,16 @@ export async function run(env, time, manual = false) {
     .all();
   const blocked = new Set(pauses.results.map((r) => r.kind.slice(6)));
   let fly;
-  if(!manual){
-    try{
-      const last=await env.STATUS.prepare("SELECT started FROM scans WHERE kind='fly-feed'").first();
-      if(!last || time-last.started>=240000) await ingestFly(env,time);
-    }catch(e){result.errors.push("flynic-feed-"+(e.message||e.name).slice(0,90))}
-    if(!blocked.has("ir")){
-      fly=await env.STATUS.prepare("SELECT domain FROM flynic WHERE listed>? AND checked<? ORDER BY checked,score DESC,listed DESC LIMIT 1").bind(time-86400000,time-3600000).first();
-      if(fly){
-        const base=fly.domain.split(".")[0];
-        jobs.set(base,{...jobs.get(base),base,fly:true,private:false});
+  if (!manual) {
+    if (!blocked.has("ir")) {
+      fly = await env.STATUS.prepare(
+        "SELECT domain FROM flynic WHERE listed>? AND checked<? AND score>=? ORDER BY checked,score DESC,listed DESC LIMIT 1",
+      )
+        .bind(time - 86400000, time - 3600000, min)
+        .first();
+      if (fly) {
+        const base = fly.domain.split(".")[0];
+        jobs.set(base, { ...jobs.get(base), base, fly: true, private: false });
       }
     }
   }
@@ -673,10 +775,11 @@ export async function run(env, time, manual = false) {
       else result.checked++;
       if (job.private && !prev && !(domain === job.watch.domain && available))
         continue;
-      const fromFly=extension==="ir" && job.fly;
-      if(job.fly && !prev && (!fromFly || scoreDomain(domain)<min)) continue;
-      const score = fromFly ? scoreDomain(domain) :
-        prev?.word_origin && !job.word_origin
+      const fromFly = extension === "ir" && job.fly;
+      if (job.fly && !prev && (!fromFly || scoreDomain(domain) < min)) continue;
+      const score = fromFly
+        ? scoreDomain(domain)
+        : prev?.word_origin && !job.word_origin
           ? prev.score
           : investment(job, extension);
       const row = {
@@ -690,8 +793,12 @@ export async function run(env, time, manual = false) {
         expire_date: days(state.date, time) === null ? null : state.date,
         days_until_expiry: days(state.date, time),
         registrar_url: registrar(domain),
-        word_origin: fromFly ? "فلای‌نیک" : job.word_origin || prev?.word_origin || null,
-        ai_note: fromFly ? prev?.ai_note || null : note(job) || prev?.ai_note || null,
+        word_origin: fromFly
+          ? "فلای‌نیک"
+          : job.word_origin || prev?.word_origin || null,
+        ai_note: fromFly
+          ? prev?.ai_note || null
+          : note(job) || prev?.ai_note || null,
         alert_sent: available === false ? false : prev?.alert_sent || false,
       };
       batch.push(row);
@@ -704,8 +811,18 @@ export async function run(env, time, manual = false) {
   const save = (rows) =>
     database(env, "found_domains?on_conflict=domain", "POST", rows);
   if (batch.length) await save(batch);
-  if (pending.length) {
-    const text = pending
+  const registered = batch.filter((r) => r.is_available === false);
+  if (registered.length)
+    await env.STATUS.batch(
+      registered.map((r) =>
+        env.STATUS.prepare(
+          "DELETE FROM domain_alerts WHERE domain=? AND claimed<?",
+        ).bind(r.domain, time - 86400000),
+      ),
+    );
+  const claimed = await reserveAlerts(env.STATUS, pending, time);
+  if (claimed.length) {
+    const text = claimed
       .map((r) => {
         const price =
           estimate(r.score, r.domain).toLocaleString("fa-IR") +
@@ -727,14 +844,39 @@ export async function run(env, time, manual = false) {
     try {
       await notify(env, "<b>NAMGATE | فرصت‌های ثبت</b>\n\n" + text);
       result.alerts++;
-      await save(pending.map((r) => ({ ...r, alert_sent: true })));
-    } catch {
+      await env.STATUS.batch(
+        claimed.map((r) =>
+          env.STATUS.prepare(
+            "UPDATE domain_alerts SET state='sent' WHERE domain=? AND claimed=?",
+          ).bind(r.domain, time),
+        ),
+      );
+      await save(claimed.map((r) => ({ ...r, alert_sent: true })));
+    } catch (e) {
+      // Only a definitive Telegram rejection is safe to retry.
+      if (e.message === "Telegram rejected")
+        await env.STATUS.batch(
+          claimed.map((r) =>
+            env.STATUS.prepare(
+              "DELETE FROM domain_alerts WHERE domain=? AND claimed=? AND state='pending'",
+            ).bind(r.domain, time),
+          ),
+        );
       result.errors.push("telegram");
     }
   }
-  if(fly){
-    const checked=result.pairs.find(p=>p.base+".ir"===fly.domain);
-    if(checked) await env.STATUS.prepare("UPDATE flynic SET checked=?,status=? WHERE domain=?").bind(checked.ir_status==="unknown"?time-3300000:time,checked.ir_status,fly.domain).run();
+  if (fly) {
+    const checked = result.pairs.find((p) => p.base + ".ir" === fly.domain);
+    if (checked)
+      await env.STATUS.prepare(
+        "UPDATE flynic SET checked=?,status=? WHERE domain=?",
+      )
+        .bind(
+          checked.ir_status === "unknown" ? time - 3300000 : time,
+          checked.ir_status,
+          fly.domain,
+        )
+        .run();
   }
   return result;
 }
@@ -779,6 +921,79 @@ async function scan(env, kind) {
     .run();
   return summary;
 }
+async function browserFeed(req, env) {
+  const key = req.headers.get("X-Feed-Key");
+  if (!key || key.length !== 72) return json({}, 403);
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(key),
+  );
+  const hash = Array.from(new Uint8Array(digest), (x) =>
+    x.toString(16).padStart(2, "0"),
+  ).join("");
+  const db = env.STATUS,
+    now = Date.now();
+  if (
+    !(await db
+      .prepare("SELECT 1 FROM scans WHERE kind='fly-auth' AND summary=?")
+      .bind(hash)
+      .first())
+  )
+    return json({}, 403);
+  const { pages, rows } = await req.json();
+  if (
+    !Number.isInteger(pages) ||
+    !Array.isArray(rows) ||
+    !rows.length ||
+    rows.length > 10000 ||
+    pages !== Math.ceil(rows.length / 20)
+  )
+    return json({}, 400);
+  const items = new Map();
+  for (const row of rows) {
+    if (!Array.isArray(row)) return json({}, 400);
+    const [domain, age] = row;
+    if (
+      typeof domain !== "string" ||
+      !/^([a-z0-9-]{1,63})\.ir$/.test(domain) ||
+      !Number.isInteger(age) ||
+      age < 0 ||
+      age >= 86400
+    )
+      return json({}, 400);
+    items.set(domain, now - age * 1000);
+  }
+  const coverage = {
+    pages,
+    read: pages,
+    total: rows.length,
+    unique: items.size,
+    complete: items.size === rows.length,
+  };
+  const ops = [];
+  for (const [domain, listed] of items)
+    if (allowed(domain))
+      ops.push(
+        db
+          .prepare(
+            "INSERT OR IGNORE INTO flynic(domain,listed,score) VALUES(?,?,?)",
+          )
+          .bind(domain, listed, scoreDomain(domain)),
+      );
+  ops.push(
+    db
+      .prepare(
+        "INSERT OR REPLACE INTO scans(kind,started,summary) VALUES('fly-browser',?,?)",
+      )
+      .bind(now, JSON.stringify(coverage)),
+  );
+  let added = 0;
+  for (let i = 0; i < ops.length; i += 75)
+    for (const r of await db.batch(ops.slice(i, i + 75)))
+      added += r.meta.changes;
+  return json({ ...coverage, added: added - 1 });
+}
+
 export default {
   async fetch(req, env) {
     const path = new URL(req.url).pathname;
@@ -791,11 +1006,42 @@ export default {
         })),
       );
     try {
-      if(path==="/flynic"){
-        const feed=await env.STATUS.prepare("SELECT started,summary FROM scans WHERE kind='fly-feed'").first();
-        const cutoff=Date.now()-86400000;
-        const {results}=await env.STATUS.prepare("SELECT domain,score,checked,listed FROM flynic WHERE listed>? AND checked>? AND status='available' AND score>=? ORDER BY score DESC").bind(cutoff,Date.now()-7200000,Number(env.MIN_SCORE_ALERT||config.min_score_alert)).all();
-        return json({feed,items:results.map(r=>({...r,toman:estimate(r.score,r.domain),register:registrar(r.domain)}))});
+      if (path === "/flynic/import" && req.method === "POST")
+        return await browserFeed(req, env);
+      if (path === "/flynic") {
+        const feed = await env.STATUS.prepare(
+          "SELECT started,summary FROM scans WHERE kind='fly-feed'",
+        ).first();
+        const cutoff = Date.now() - 86400000;
+        const { results } = await env.STATUS.prepare(
+          "SELECT domain,score,checked,listed FROM flynic WHERE listed>? AND checked>? AND status='available' AND score>=? ORDER BY score DESC",
+        )
+          .bind(
+            cutoff,
+            Date.now() - 7200000,
+            Number(env.MIN_SCORE_ALERT || config.min_score_alert),
+          )
+          .all();
+        const attempt = await env.STATUS.prepare(
+          "SELECT started,summary FROM scans WHERE kind='fly-attempt'",
+        ).first();
+        const browser = await env.STATUS.prepare(
+          "SELECT started,summary FROM scans WHERE kind='fly-browser'",
+        ).first();
+        return json({
+          browser: browser
+            ? { at: browser.started, ...JSON.parse(browser.summary) }
+            : null,
+          feed,
+          coverage: attempt
+            ? { at: attempt.started, ...JSON.parse(attempt.summary) }
+            : null,
+          items: results.map((r) => ({
+            ...r,
+            toman: estimate(r.score, r.domain),
+            register: registrar(r.domain),
+          })),
+        });
       }
       if (path === "/status") {
         const last = await env.STATUS.prepare(
@@ -837,6 +1083,11 @@ export default {
   scheduled(event, env, ctx) {
     ctx.waitUntil(
       (async () => {
+        try {
+          await ingestFly(env, Date.now());
+        } catch {
+          console.error("flynic ingestion failed");
+        }
         if (!(await scan(env, "cron"))) {
           await new Promise((r) => setTimeout(r, 15000));
           await scan(env, "cron-retry");

@@ -10,3 +10,4 @@ seen.json
 found_domains.csv
 .DS_Store
 *.pem
+flynic-browser/local-key.js

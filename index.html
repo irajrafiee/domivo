@@ -1381,6 +1381,11 @@
             : tab === "expiry"
               ? "سررسید گذشته یا کمتر از ۲۴ ساعت • تاریخ بدون ساعت فقط تا امروز به وقت تهران • حداقل امتیاز ۵۰"
               : "آخرین بررسی‌ها به تفکیک دو پسوند • وضعیت نامشخص نشانهٔ آزاد بودن نیست.";
+        if(tab==="flynic" && fly?.coverage){
+          const c=fly.coverage, b=fly.browser;
+          $("hint").textContent += " • ابر "+fa(c.read)+" از "+fa(c.pages)+" صفحه"+(c.reason==="login-required"?" (ادامه نیازمند ورود)":"")+
+            (b?" • آخرین فهرست پنل "+fa(b.unique)+" دامنه در "+fa(b.read)+" صفحه • "+date(b.at)+(Date.now()-b.at>150000?" (قدیمی)":""):" • همگام‌سازی پنل فعال نیست");
+        }
         $("coverage").hidden = tab !== "expiry" || !coverage;
         if (coverage) {
           const c = coverage;

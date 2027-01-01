@@ -1,0 +1,7 @@
+{
+ "manifest_version":3,"name":"NAMGATE • FlyNic","version":"1.0.0",
+ "permissions":["alarms","scripting"],
+ "host_permissions":["https://my.flynic.net/*","https://namgate-v15.iraj-rafiee-maz.workers.dev/*"],
+ "action":{"default_title":"شروع یا توقف پایش فلای‌نیک"},
+ "background":{"service_worker":"background.js"}
+}

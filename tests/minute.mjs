@@ -102,11 +102,57 @@ assert.equal(
   expiryInfo("Registry Expiry Date: 2027-02-03T00:00:00Z").expire_date,
   "2027-02-03",
 );
-const {flyRows,scoreDomain} = await import(
+const { flyRows, scoreDomain } = await import(
   "data:text/javascript;base64," + Buffer.from(source).toString("base64")
 );
-const link = (domain,age) => `<tr><td><a href="https://www.flynic.net/domain/${domain}">link</a></td><td>${age} پیش</td></tr>`;
-const feed = flyRows(link("websolo.ir","۲ دقیقه")+link("late.ir","۲۴ ساعت")+link("bad.ir","دیروز")+link("foo.com","۲ ثانیه"),200000);
-assert.deepEqual([...feed],[["websolo.ir",80000]]);
-assert.equal(scoreDomain("websolo.ir"),80);
-assert.equal(scoreDomain("biigdata.ir"),75);
+const link = (domain, age) =>
+  `<tr><td><a href="https://www.flynic.net/domain/${domain}">link</a></td><td>${age} پیش</td></tr>`;
+const feed = flyRows(
+  link("websolo.ir", "۲ دقیقه") +
+    link("late.ir", "۲۴ ساعت") +
+    link("bad.ir", "دیروز") +
+    link("foo.com", "۲ ثانیه"),
+  200000,
+);
+assert.deepEqual([...feed], [["websolo.ir", 80000]]);
+assert.equal(scoreDomain("websolo.ir"), 80);
+assert.equal(scoreDomain("biigdata.ir"), 75);
+const { collectFly, reserveAlerts } = await import(
+  "data:text/javascript;base64," + Buffer.from(source).toString("base64")
+);
+const page1 =
+  "۳ دامنه در ۲ صفحه" +
+  link("websolo.ir", "۳ دقیقه") +
+  link("biigdata.ir", "۵ دقیقه");
+const all = await collectFly(
+  Date.now(),
+  async (url) =>
+    new Response(
+      url.includes("?")
+        ? link("websolo.ir", "۳ دقیقه") + link("short.ir", "۱ ساعت")
+        : page1,
+    ),
+);
+assert.equal(all.coverage.complete, true);
+assert.equal(all.rows.size, 3);
+const locked = await collectFly(
+  Date.now(),
+  async (url) => new Response(url.includes("?") ? "ادامه لیست" : page1),
+);
+assert.equal(locked.coverage.reason, "login-required");
+assert.equal(locked.coverage.complete, false);
+assert.equal(locked.rows.size, 2);
+const claims = new Set();
+const mockDb = {
+  prepare: () => ({ bind: (domain) => domain }),
+  batch: (names) =>
+    names.map((name) => {
+      const changes = Number(!claims.has(name));
+      claims.add(name);
+      return { meta: { changes } };
+    }),
+};
+const batch = [{ domain: "websolo.ir" }, { domain: "websolo.ir" }];
+assert.equal((await reserveAlerts(mockDb, batch, 1)).length, 1);
+assert.equal((await reserveAlerts(mockDb, batch, 2)).length, 0);
+console.log("Passed: pagination, overlap, login wall and repeated alerts");
