@@ -1,7 +1,11 @@
 import { connect } from "cloudflare:sockets";
 async function directIR(domain) {
   const socket = connect({ hostname: "whois.nic.ir", port: 43 });
-  const timer = setTimeout(() => socket.close().catch(() => {}), 9000);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    socket.close().catch(() => {});
+  }, 5500);
   try {
     await socket.opened;
     const writer = socket.writable.getWriter();
@@ -13,6 +17,9 @@ async function directIR(domain) {
       if (done) break;
       body += new TextDecoder().decode(value);
     }
+    if (timedOut || body.length >= 65536) throw Error("truncated");
+    if (/rate limit|quota|too many|access denied|limit exceeded/i.test(body))
+      throw Error("rate");
     const match = body.match(/^domain:\s*(\S+)/im);
     if (match?.[1].toLowerCase() === domain)
       return {
@@ -20,7 +27,7 @@ async function directIR(domain) {
         expire_date:
           body.match(/^expire-date:\s*(\d{4}-\d\d-\d\d)/im)?.[1] || null,
       };
-    if (/^%?\s*(?:ERROR:101: )?no entries found\.?\s*$/im.test(body))
+    if (!match && /^%?\s*(?:ERROR:101: )?no entries found\.?\s*$/im.test(body))
       return { is_available: true, expire_date: null };
     throw Error("WHOIS inconclusive " + body.length);
   } finally {
@@ -170,6 +177,7 @@ export async function check(domain, env) {
     if (!body.trim() || JSON.parse(body).errorCode === 404)
       return { is_available: true, expire_date: null };
   }
+  if (!res.ok) throw Error("RDAP " + res.status);
   const data = await res.json();
   if (!res.ok || data.ldhName?.toLowerCase() !== domain)
     throw Error("RDAP " + res.status);
@@ -204,17 +212,104 @@ async function database(env, path, method = "GET", body) {
   return method === "PATCH" ? null : res.json();
 }
 
-async function alertDomain(row, env) {
-  const { domain, score, extension, registrar_url } = row;
-  const price =
-    estimate(score, domain).toLocaleString("fa-IR") +
-    (extension === "ir" ? " تومان" : " دلار");
-  const text = [
-    "<b>NAMGATE · " + domain + "</b>",
-    "امتیاز " + score + " · " + branding(score),
-    "ارزش تقریبی " + price,
-    '<a href="' + registrar_url + '">بررسی و ثبت</a>',
-  ].join("\n");
+// Latin labels omit diacritics. Origin describes the root, not the modern compound.
+export const lexicon = {
+  پهلوی: [
+    ["rozan", "rōzan", "روزنه و روشنایی", 2],
+    ["shahr", "šahr", "سرزمین و شهر", 0],
+    ["mihr", "mihr", "مهر و پیمان", 1],
+    ["abzar", "abzār", "ابزار", 2],
+    ["wahar", "wahār", "بهار و تازگی", 0],
+    ["ganj", "ganj", "گنج و دارایی", 1],
+  ],
+  کهن: [
+    ["sepehr", "سپهر", "آسمان و گستردگی", 2],
+    ["parva", "پروا", "توجه و مراقبت", 1],
+    ["soroush", "سروش", "پیام و آوا", 5],
+    ["diba", "دیبا", "پارچهٔ نفیس", 4],
+    ["rakhsh", "رخش", "شتاب و حرکت", 3],
+    ["navid", "نوید", "خبر خوش", 5],
+  ],
+  معاصر: [
+    ["rah", "راه", "مسیر سفر", 0],
+    ["pouya", "پویا", "تحرک و رشد", 3],
+    ["ava", "آوا", "صدا و موسیقی", 5],
+    ["abri", "ابری", "رایانش ابری", 2],
+    ["sabad", "سبد", "خرید آنلاین", 4],
+    ["rial", "ریال", "خدمات مالی", 1],
+  ],
+};
+const labels = ["سفر", "پرداخت", "فناوری", "حمل‌ونقل", "خرید", "رسانه"];
+export function persian(slot) {
+  const origin = Object.keys(lexicon)[slot % 3];
+  const pool = lexicon[origin]
+    .flatMap(([root, form, meaning, i]) =>
+      ["", "yar", "no", "bin", "ban", "go", "lab", "net", "plus", "kar"].map(
+        (part) => ({
+          base: root + part,
+          word_origin: origin,
+          meaning,
+          form,
+          sector: Object.keys(sectors)[i],
+        }),
+      ),
+    )
+    .filter((x) => allowed(x.base + ".ir") && !/(.)\1\1/.test(x.base));
+  return pool[Math.floor(slot / 3) % pool.length];
+}
+function note(job) {
+  const { base, meaning, form, sector } = job;
+  const ratio = (base.match(/[aeiou]/g) || []).length / base.length;
+  if (
+    !allowed(base + ".com") ||
+    ratio < 0.28 ||
+    ratio > 0.62 ||
+    /[^aeiou]{4}|[aeiou]{4}/.test(base)
+  )
+    return null;
+  const use = labels[Object.keys(sectors).indexOf(sector)] || "خدمات دیجیتال";
+  const reason = [
+    "نامی که مسافر پس از شنیدن به خاطر بسپارد، برای رزروهای تکراری مزیت دارد.",
+    "کوتاهی نام، بازگویی آدرس سرویس پرداخت را برای مشتری آسان می‌کند.",
+    "این ساختار برای نام محصول و نشانی کوتاه مستندات نرم‌افزار مناسب است.",
+    "تلفظ روان نام به یادآوری آن در سفارش تلفنی و تبلیغات ناوگان کمک می‌کند.",
+    "املای کوتاه، نوشتن نشانی فروشگاه روی بسته و جست‌وجوی مجدد را آسان می‌کند.",
+    "ریتم کوتاه نام برای معرفی صوتی یک برنامه یا کانال مناسب است.",
+  ][Object.keys(sectors).indexOf(sector)];
+  const concept = meaning
+    ? "«" + form + "» یادآور " + meaning + " است."
+    : "این نام " +
+      base.length.toLocaleString("fa-IR") +
+      " حرفی در حوزهٔ " +
+      use +
+      " به لاتین ساده نوشته می‌شود.";
+  return (
+    concept + " " + (reason || "ریتم کوتاه نام برای معرفی شفاهی مناسب است.")
+  );
+}
+const day = 86400000;
+export function days(date, time) {
+  if (!date) return null;
+  const stamp = Date.parse(date + "T00:00:00Z");
+  if (
+    !Number.isFinite(stamp) ||
+    new Date(stamp).toISOString().slice(0, 10) !== date
+  )
+    return null;
+  return stamp / day - Math.floor(time / day);
+}
+export function expiring(row) {
+  return (
+    row.domain.endsWith(".ir") &&
+    row.score >= 50 &&
+    row.ir_status === "registered" &&
+    row.days_until_expiry !== null &&
+    row.days_until_expiry >= 0 &&
+    row.days_until_expiry < 30 &&
+    row.notified_expiry !== row.expire_date
+  );
+}
+async function notify(env, text) {
   const res = await request(
     "https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage",
     {
@@ -224,96 +319,231 @@ async function alertDomain(row, env) {
         chat_id: env.TELEGRAM_CHAT_ID,
         parse_mode: "HTML",
         text,
+        disable_web_page_preview: true,
       }),
     },
   );
-  if (!res.ok || !(await res.json()).ok) throw Error("Telegram " + res.status);
+  if (!res.ok || !(await res.json()).ok) throw Error("Telegram failed");
 }
-
+async function lookup(base, ext, env, blocked) {
+  if (blocked.has(ext)) return { status: "unknown", paused: true };
+  try {
+    const r = await check(base + "." + ext, env);
+    if (typeof r.is_available !== "boolean") throw Error();
+    return {
+      status: r.is_available ? "available" : "registered",
+      date: r.expire_date,
+    };
+  } catch (e) {
+    const delay = /429|rate|quota/i.test(e.message) ? 900000 : 60000;
+    blocked.add(ext);
+    await env.STATUS.prepare(
+      "INSERT INTO scans(kind,started) VALUES(?,?) ON CONFLICT(kind) DO UPDATE SET started=max(started,excluded.started)",
+    )
+      .bind("pause-" + ext, Date.now() + delay)
+      .run();
+    return { status: "unknown" };
+  }
+}
+export async function pair(base, env, blocked = new Set()) {
+  const [ir, com] = await Promise.all(
+    ["ir", "com"].map((ext) => lookup(base, ext, env, blocked)),
+  );
+  return { ir, com };
+}
+function investment(job, ext) {
+  const base = scoreDomain(job.base + "." + ext);
+  if (!job.word_origin) return base;
+  return Math.min(
+    100,
+    base + (keywords.some((k) => job.base.includes(k)) ? 0 : 20),
+  );
+}
+async function watch(env, w, s, now) {
+  const dom = w.domain;
+  const score = scoreDomain(dom);
+  const irDate = days(s.ir.date, now);
+  const row = {
+    domain: dom,
+    score,
+    checked_at: new Date(now).toISOString(),
+    ir_status: s.ir.status,
+    com_status: s.com.status,
+    expire_date: irDate === null ? null : s.ir.date,
+    days_until_expiry: irDate,
+    notified_expiry: w.notified_expiry,
+  };
+  const save = () =>
+    database(env, "namgate_checks?on_conflict=domain", "POST", row);
+  await save();
+  if (w.native) {
+    const { notified_expiry, domain, ...patch } = row;
+    const ext = dom.split(".")[1],
+      state = s[ext];
+    patch.is_available =
+      state.status === "unknown" ? null : state.status === "available";
+    patch.expire_date = days(state.date, now) === null ? null : state.date;
+    patch.days_until_expiry = days(state.date, now);
+    await database(
+      env,
+      "namgate_v15_watchlist?domain=eq." + dom,
+      "PATCH",
+      patch,
+    );
+  }
+  if (expiring(row)) {
+    await notify(
+      env,
+      "<b>هشدار انقضای ایرنیک</b> • " +
+        dom +
+        "\nامتیاز " +
+        score +
+        " از ۱۰۰ • " +
+        irDate +
+        " روز تا " +
+        row.expire_date +
+        '\n<a href="https://www.nic.ir/">ایرنیک</a> • انقضا تضمین آزاد شدن نیست.',
+    );
+    row.notified_expiry = row.expire_date;
+    await save();
+    return 1;
+  }
+  return 0;
+}
 export async function run(env, time, manual = false) {
-  const min = Number(env.MIN_SCORE_ALERT || config.min_score_alert);
-  if (!Number.isInteger(min) || min < 0 || min > 100)
-    throw Error("MIN_SCORE_ALERT");
-  const watch = manual
+  const slot = Math.floor(time / 60000) + (manual ? 37 : 0),
+    min = Number(env.MIN_SCORE_ALERT || config.min_score_alert);
+  const [w] = manual
     ? []
     : await database(
         env,
-        "namgate_v15_watchlist?select=domain,sector&order=checked_at.asc.nullsfirst,domain.asc&limit=2",
+        "namgate_queue?order=checked_at.asc.nullsfirst,domain.asc&limit=1",
       );
-  const candidates = config.modules.sector_opportunities
-    ? generate(manual ? Math.floor(time / 300000) : Math.floor(time / 3600000))
-    : [];
-  const jobs = new Map(candidates.map((x) => [x.domain, x]));
-  for (const x of watch) jobs.set(x.domain, { ...x, watched: true });
-  const result = { found: [], checked: 0, alerts: 0, errors: [] };
-  for (const { domain, sector, watched } of jobs.values()) {
-    const filter = "?domain=eq." + domain;
-    const checked_at = new Date().toISOString();
-    try {
-      if (watched)
-        await database(env, "namgate_v15_watchlist" + filter, "PATCH", {
-          checked_at,
-        });
-      if (!allowed(domain)) continue;
-      const score = scoreDomain(domain);
-      if (!watched && score < min) continue;
-      const state = await check(domain, env);
-      result.checked++;
+  const regular = generate(Math.floor(slot / 6))[slot % 6];
+  let second = { base: regular.domain.split(".")[0], sector: regular.sector };
+  if (!manual && slot % 2 === 0) {
+    const [old] = await database(
+      env,
+      "found_domains?select=domain,sector&is_available=eq.true&word_origin=is.null&order=checked_at.asc.nullsfirst&limit=1&checked_at=lt." +
+        new Date(time - 3600000).toISOString(),
+    );
+    if (old) second = { base: old.domain.split(".")[0], sector: old.sector };
+  }
+  const jobs = new Map();
+  if (config.modules.sector_opportunities) jobs.set(second.base, second);
+  const pick = persian(slot);
+  jobs.set(pick.base, pick);
+  if (w) {
+    const base = w.domain.split(".")[0];
+    jobs.set(base, {
+      ...(jobs.get(base) || { base, sector: w.sector, private: true }),
+      watch: w,
+    });
+  }
+  const result = { checked: 0, found: [], alerts: 0, errors: [], pairs: [] };
+  const pauses = await env.STATUS.prepare(
+    "SELECT kind FROM scans WHERE kind LIKE 'pause-%' AND started>?",
+  )
+    .bind(time)
+    .all();
+  const blocked = new Set(pauses.results.map((r) => r.kind.slice(6)));
+  const batch = [],
+    pending = [];
+  for (const job of jobs.values()) {
+    const { base, sector } = job;
+    const s = await pair(base, env, blocked);
+    const shared = {
+      ir_status: s.ir.status,
+      com_status: s.com.status,
+      checked_at: new Date().toISOString(),
+    };
+    if (!job.private) result.pairs.push({ base, ...shared });
+    if (job.watch) {
+      try {
+        result.alerts += await watch(env, job.watch, s, time);
+      } catch {
+        result.errors.push("watchlist");
+      }
+    }
+    if (!allowed(base + ".ir")) continue;
+    const previous = await database(
+      env,
+      "found_domains?select=domain,alert_sent,sector,word_origin,ai_note,score&domain=in.(" +
+        base +
+        ".ir," +
+        base +
+        ".com)",
+    );
+    for (const extension of ["ir", "com"]) {
+      const domain = base + "." + extension,
+        state = s[extension],
+        prev = previous.find((r) => r.domain === domain);
+      const available =
+        state.status === "unknown" ? null : state.status === "available";
+      if (available === null)
+        result.errors.push(job.private ? "watchlist" : domain);
+      else result.checked++;
+      if (job.private && !prev && !(domain === w.domain && available)) continue;
+      const score =
+        prev?.word_origin && !job.word_origin
+          ? prev.score
+          : investment(job, extension);
       const row = {
+        ...shared,
         domain,
-        extension: domain.split(".")[1],
-        sector,
-        demand_percent: sectors[sector]?.[0] ?? null,
+        extension,
+        sector: sector || prev?.sector || null,
+        demand_percent: sectors[sector || prev?.sector]?.[0] ?? null,
         score,
-        checked_at,
+        is_available: available,
+        expire_date: days(state.date, time) === null ? null : state.date,
+        days_until_expiry: days(state.date, time),
         registrar_url: registrar(domain),
-        ...state,
+        word_origin: job.word_origin || prev?.word_origin || null,
+        ai_note: note(job) || prev?.ai_note || null,
+        alert_sent: available === false ? false : prev?.alert_sent || false,
       };
-      if (!state.is_available) row.alert_sent = false;
-      if (watched)
-        await database(env, "namgate_v15_watchlist" + filter, "PATCH", row);
-      if (!state.is_available || score < min) {
-        await database(env, "found_domains" + filter, "PATCH", row);
-        continue;
+      batch.push(row);
+      if (available && score >= min) {
+        result.found.push(domain);
+        if (!manual && !row.alert_sent) pending.push(row);
       }
-      const [saved] = await database(
-        env,
-        "found_domains?on_conflict=domain",
-        "POST",
-        row,
-      );
-      result.found.push(domain);
-      if (manual) continue;
-      if (
-        !saved.alert_sent &&
-        !(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID)
-      )
-        continue;
-      if (!saved.alert_sent) {
-        await alertDomain(row, env);
-        await database(env, "found_domains" + filter, "PATCH", {
-          alert_sent: true,
-        });
-        result.alerts++;
-      }
-      if (watched)
-        await database(env, "namgate_v15_watchlist" + filter, "PATCH", {
-          alert_sent: true,
-        });
-    } catch (error) {
-      result.errors.push(watched ? "watchlist" : domain);
-      console.warn(
-        domain,
-        error.name,
-        /^(Supabase|RDAP|WHOIS|Telegram) \d+$/.test(error.message)
-          ? error.message
-          : "check failed",
-      );
+    }
+  }
+  const save = (rows) =>
+    database(env, "found_domains?on_conflict=domain", "POST", rows);
+  if (batch.length) await save(batch);
+  if (pending.length) {
+    const text = pending
+      .map((r) => {
+        const price =
+          estimate(r.score, r.domain).toLocaleString("fa-IR") +
+          (r.extension === "ir" ? " تومان" : " دلار");
+        return (
+          "<b>" +
+          r.domain +
+          "</b> • " +
+          (r.word_origin || "ترکیبی") +
+          " • " +
+          r.score +
+          " از ۱۰۰\n" +
+          price +
+          ' • <a href="' +
+          r.registrar_url +
+          '">بررسی و ثبت</a>'
+        );
+      })
+      .join("\n\n");
+    try {
+      await notify(env, "<b>NAMGATE • فرصت‌های ثبت</b>\n" + text);
+      result.alerts++;
+      await save(pending.map((r) => ({ ...r, alert_sent: true })));
+    } catch {
+      result.errors.push("telegram");
     }
   }
   return result;
 }
-
 const headers = {
   "Access-Control-Allow-Origin": "https://namgate-v15.pages.dev",
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
@@ -327,10 +557,26 @@ async function scan(env, kind) {
   const lock = await env.STATUS.prepare(
     "INSERT INTO scans(kind,started) VALUES(?,?) ON CONFLICT(kind) DO UPDATE SET started=excluded.started WHERE started<=?",
   )
-    .bind(kind, now, now - (manual ? 300000 : 60000))
+    .bind(kind, now, now - (kind === "cron" ? 45000 : 60000))
     .run();
   if (!lock.meta.changes) return null;
-  const result = await run(env, now, manual);
+  const busy = await env.STATUS.prepare(
+    "INSERT INTO scans(kind,started) VALUES('busy',?) ON CONFLICT(kind) DO UPDATE SET started=excluded.started WHERE started<=?",
+  )
+    .bind(now, now - 90000)
+    .run();
+  if (!busy.meta.changes) return null;
+  let result;
+  try {
+    result = await run(env, now, manual);
+  } finally {
+    await env.STATUS.prepare(
+      "DELETE FROM scans WHERE kind='busy' AND started=?",
+    )
+      .bind(now)
+      .run();
+  }
+
   const summary = { ...result, finished: Date.now() };
   await env.STATUS.prepare(
     "UPDATE scans SET finished=?,summary=? WHERE kind=? AND started=?",
@@ -371,7 +617,7 @@ export default {
           "SELECT started,summary FROM scans WHERE kind='public'",
         ).first();
         return json(
-          { retry: prev.started + 300000, previous: JSON.parse(prev.summary) },
+          { retry: prev.started + 60000, previous: JSON.parse(prev.summary) },
           429,
         );
       }
@@ -389,6 +635,13 @@ export default {
     }
   },
   scheduled(event, env, ctx) {
-    ctx.waitUntil(scan(env, "cron"));
+    ctx.waitUntil(
+      (async () => {
+        if (!(await scan(env, "cron"))) {
+          await new Promise((r) => setTimeout(r, 15000));
+          await scan(env, "cron-retry");
+        }
+      })(),
+    );
   },
 };

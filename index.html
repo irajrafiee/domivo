@@ -549,6 +549,83 @@
           font-size: 11px;
         }
       }
+
+      .duo {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        white-space: nowrap;
+        font-size: 12px;
+        padding: 4px 0;
+      }
+      .duo b {
+        width: 34px;
+        text-align: left;
+      }
+      .duo span {
+        min-width: 55px;
+      }
+      .duo a {
+        color: var(--blue);
+        text-decoration: none;
+      }
+      .duo a:hover {
+        text-decoration: underline;
+      }
+      .unsure {
+        color: var(--gold);
+      }
+      #tabs {
+        padding: 14px;
+        gap: 8px;
+        display: flex;
+        flex-wrap: wrap;
+        border-bottom: 1px solid var(--line);
+      }
+      #tabs button {
+        flex: auto;
+      }
+      #special {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+        gap: 12px;
+        max-height: 465px;
+        overflow: auto;
+        padding: 0 16px;
+      }
+      #special:empty,
+      #none:empty {
+        display: none;
+      }
+      .insight {
+        padding: 16px;
+        border-radius: 12px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        overflow: auto;
+      }
+      .insight.urgent {
+        border-color: var(--gold);
+      }
+      .insight p {
+        font-size: 13px;
+        margin: 9px 0;
+        min-height: 44px;
+      }
+      .insight small {
+        display: block;
+        margin-top: 8px;
+      }
+      .insight .domain {
+        font-size: 17px;
+      }
+      #insights {
+        padding-bottom: 15px;
+        margin-bottom: 20px;
+      }
+      #none {
+        padding: 12px 20px;
+      }
     </style>
   </head>
   <body>
@@ -585,7 +662,7 @@
         <span id="connection" role="status">اتصال به Supabase…</span
         ><span id="last">آخرین اسکن —</span
         ><span class="flex" style="margin-right: auto" id="clock"
-          >پایش ساعتی</span
+          >پایش دقیقه‌ای</span
         >
       </div>
       <div class="box" id="report" role="status"></div>
@@ -602,6 +679,17 @@
           </div>
           <div id="bars"></div>
         </article>
+      </section>
+      <section id="insights" class="box">
+        <div id="tabs">
+          <button data-tab="picks" aria-pressed="true">
+            پیشنهادهای ویژه هوش مصنوعی</button
+          ><button data-tab="expiry">شکار دامنه‌های .ir در آستانه انقضا</button
+          ><button data-tab="recent">آخرین استعلام‌های جفتی</button>
+        </div>
+        <p class="heading muted" id="hint"></p>
+        <div id="special"></div>
+        <p id="none" class="muted"></p>
       </section>
       <div class="between">
         <h2>حوزه‌های پرپتانسیل</h2>
@@ -653,13 +741,13 @@
               <tr>
                 <th>نشان</th>
                 <th>نام دامنه</th>
-                <th>تلفظ پیشنهادی</th>
+                <th>تلفظ و منشأ</th>
                 <th>حوزه و تقاضا</th>
                 <th>امتیاز</th>
                 <th>برندینگ</th>
                 <th>ارزش تخمینی</th>
                 <th>آخرین بررسی</th>
-                <th>ثبت دامنه</th>
+                <th>وضعیت و ثبت هر دو پسوند</th>
               </tr>
             </thead>
             <tbody id="rows"></tbody>
@@ -1077,15 +1165,10 @@
               fav = favs.has(d);
             return `<tr><td><button class="mini fav ${fav ? "chosen" : ""}" data-fav="${d}" aria-label="نشان ${d}" aria-pressed="${fav}">${fav ? "★" : "☆"}</button></td>
  <td><div class="flex" dir="ltr"><span class="domain">${r.base}<span class="ok">.${r.extension}</span></span><button class="mini" aria-label="کپی ${d}" title="کپی سریع" data-copy="${d}">${icon("copy")}</button></div></td>
- <td>${r.speech}</td><td>${title} <small>${key ? pct(percent) : ""}</small></td>
+ <td>${r.speech}<br><small>${safe(r.word_origin || "ترکیبی")}</small></td><td>${title} <small>${key ? pct(percent) : ""}</small></td>
  <td><span class="tag" style="color:var(--${color})">${fa(s)}</span></td><td style="color:var(--${color})">${brand(s)}</td>
  <td><b>${fa(price(r))}</b> ${r.unit}</td><td class="muted">${date(r.checked_at)}</td>
- <td><div class="flex">${links(r)
-   .map(
-     ([name, url]) =>
-       `<a class="action" target="_blank" rel="noopener noreferrer" href="${url}">${name} ↗</a>`,
-   )
-   .join("")}</div></td></tr>`;
+ <td>${pairLinks(r)}</td></tr>`;
           })
           .join("");
         $("csv").disabled = !filtered.length;
@@ -1169,6 +1252,10 @@
             "تاریخ بررسی",
             "ثبت",
             "ثبت دوم",
+            "منشأ",
+            "وضعیت ir",
+            "وضعیت com",
+            "تحلیل",
           ],
           ...filtered.map((r) => [
             r.domain,
@@ -1183,6 +1270,10 @@
             r.checked_at,
             ...links(r).map((x) => x[1]),
             ...(r.extension === "ir" ? [""] : []),
+            r.word_origin || "ترکیبی",
+            statusFa[r.ir_status],
+            statusFa[r.com_status],
+            r.ai_note,
           ]),
         ];
         const csv = rows
@@ -1202,6 +1293,95 @@
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 3000);
       };
+      const statusFa = {
+        available: "آزاد",
+        registered: "ثبت‌شده",
+        unknown: "نامشخص",
+      };
+      const safe = (s) =>
+        String(s ?? "").replace(
+          /[&<>"']/g,
+          (c) => "&#" + c.charCodeAt(0) + ";",
+        );
+      function pairLinks(r) {
+        const base = r.base || r.domain.split(".")[0];
+        if (!/^[a-z0-9-]{1,63}$/.test(base)) return "";
+        return ["ir", "com"]
+          .map((ext) => {
+            const state = r[ext + "_status"];
+            const choices =
+              ext === "ir"
+                ? [
+                    ["ایرنیک", "https://www.nic.ir/"],
+                    ["استعلام", "https://www.whois.com/whois/" + base + ".ir"],
+                  ]
+                : links({ domain: base + ".com", extension: "com" });
+            return `<div class="duo"><b dir="ltr">.${ext}</b><span class="${state === "available" ? "ok" : state === "registered" ? "muted" : "unsure"}">${statusFa[state] || "نامشخص"}</span>
+ ${choices.map(([title, url]) => `<a href="${url}" rel="noopener noreferrer" target="_blank">${title} ↗</a>`).join("")}</div>`;
+          })
+          .join("");
+      }
+      let tab = "picks",
+        expiring = [],
+        recent = [];
+      function extras() {
+        for (const b of document.querySelectorAll("[data-tab]"))
+          b.setAttribute("aria-pressed", b.dataset.tab === tab);
+        const picks = [
+          ...new Map(
+            [...data]
+              .filter((x) => x.ai_note)
+              .sort((a, b) => a.score - b.score)
+              .map((r) => [r.base, r]),
+          ).values(),
+        ].reverse();
+        const rows =
+          tab === "picks" ? picks : tab === "expiry" ? expiring : recent;
+        $("hint").textContent =
+          tab === "picks"
+            ? "انتخاب با قواعد نام‌گذاری، خوش‌آهنگی و کوتاهی نام • امتیاز بالاتر در اولویت است."
+            : tab === "expiry"
+              ? "دامنه‌های پایش‌شده با امتیاز حداقل ۵۰ و تاریخ انقضای معتبر • انقضا به معنای آزاد شدن نیست."
+              : "آخرین بررسی‌ها به تفکیک دو پسوند • وضعیت نامشخص نشانهٔ آزاد بودن نیست.";
+        $("special").innerHTML = rows
+          .map((r) => {
+            const warn = tab === "expiry" && r.days_until_expiry < 30;
+            const title = tab === "recent" ? r.base : r.domain;
+            return `<div class="insight ${warn ? "urgent" : ""}"><div class="between"><strong dir="ltr" class="domain">${safe(title)}</strong>${tab === "recent" ? "" : '<span class="tag ok">' + fa(r.score) + " / ۱۰۰</span>"}</div>
+ ${tab === "picks" ? '<div class="small">' + safe(r.word_origin || "ترکیبی") + " • " + sectorFor(r)[1] + "</div><p>" + safe(r.ai_note) + "</p>" : tab === "expiry" ? '<p class="' + (warn ? "unsure" : "") + '">' + (warn ? "هشدار • " : "") + fa(r.days_until_expiry) + " روز تا انقضا • " + new Date(r.expire_date + "T00:00:00Z").toLocaleDateString("fa-IR", { timeZone: "UTC" }) + "</p>" : ""}
+ ${pairLinks(r)}<small>بررسی • ${date(r.checked_at)}</small></div>`;
+          })
+          .join("");
+        $("none").textContent = rows.length
+          ? ""
+          : !ready
+            ? "در انتظار اتصال…"
+            : tab === "expiry"
+              ? "فعلاً دامنه‌ای با امتیاز و تاریخ انقضای واجد شرایط وجود ندارد."
+              : tab === "picks"
+                ? "هنوز پیشنهاد واجد شرایطی ثبت نشده است."
+                : "هنوز اسکن جفتی ثبت نشده است.";
+      }
+      $("tabs").onclick = (e) => {
+        if (e.target.dataset.tab) {
+          tab = e.target.dataset.tab;
+          extras();
+        }
+      };
+      async function rpc(name) {
+        const res = await fetch(SUPABASE_URL + "/rest/v1/rpc/namgate_" + name, {
+          cache: "no-store",
+          headers: {
+            apikey: SUPABASE_ANON_KEY,
+            Authorization: "Bearer " + SUPABASE_ANON_KEY,
+          },
+          signal: AbortSignal.timeout(12000),
+        });
+        if (!res.ok) throw Error("rpc");
+        return res.json();
+      }
+
+      extras();
       let generation = 0;
       async function load() {
         const current = ++generation;
@@ -1216,7 +1396,7 @@
           for (let offset = 0; ;) {
             const res = await fetch(
               SUPABASE_URL +
-                "/rest/v1/found_domains?select=domain,extension,sector,score,checked_at&is_available=eq.true&order=domain.asc&limit=500&offset=" +
+                "/rest/v1/found_domains?select=domain,extension,sector,score,checked_at,word_origin,ai_note,ir_status,com_status&is_available=eq.true&order=domain.asc&limit=500&offset=" +
                 offset,
               {
                 cache: "no-store",
@@ -1233,6 +1413,10 @@
             if (page.length < 500) break;
             offset += page.length;
           }
+          const extra = await Promise.all([
+            rpc("expiring"),
+            rpc("recent"),
+          ]).catch(() => null);
           if (current !== generation) return;
           data = list
             .filter(
@@ -1250,6 +1434,13 @@
               };
             });
           ready = true;
+          if (extra) {
+            [expiring, recent] = extra;
+            extras();
+          } else {
+            $("special").replaceChildren();
+            $("none").textContent = "دریافت بخش‌های ویژه ناموفق بود.";
+          }
           $("connection").className = "ok";
           $("connection").textContent = "متصل به Supabase";
           stats();
@@ -1270,7 +1461,7 @@
       $("refresh").onclick = load;
       $("scan").onclick = async () => {
         $("scan").disabled = true;
-        $("report").textContent = "در حال استعلام زندهٔ شش حوزه…";
+        $("report").textContent = "در حال بررسی هم‌زمان دو پسوند…";
         try {
           const res = await fetch(api + "/scan", {
             method: "POST",
@@ -1281,7 +1472,7 @@
           const r = await res.json();
           if (res.status === 429)
             $("report").textContent =
-              "اسکن عمومی هر پنج دقیقه یک‌بار اجرا می‌شود. اجرای بعدی از " +
+              "اسکن عمومی هر ۶۰ ثانیه یک‌بار اجرا می‌شود. اجرای بعدی از " +
               date(r.retry);
           else if (!res.ok) throw Error();
           else
@@ -1293,6 +1484,20 @@
               fa(r.errors.length) +
               " خطا " +
               (r.found.length ? " | " + r.found.join("، ") : "");
+          if (r.pairs)
+            $("report").textContent +=
+              " • " +
+              r.pairs
+                .map(
+                  (x) =>
+                    x.base +
+                    " (ir " +
+                    statusFa[x.ir_status] +
+                    " / com " +
+                    statusFa[x.com_status] +
+                    ")",
+                )
+                .join("، ");
           await load();
         } catch {
           $("report").textContent =
@@ -1311,7 +1516,7 @@
       }).observe($("bars"));
       setInterval(() => {
         if (!document.hidden && !$("scan").disabled) load();
-      }, 120000);
+      }, 60000);
     </script>
   </body>
 </html>
