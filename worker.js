@@ -555,6 +555,33 @@ async function watch(env, w, s, now) {
   }
   return 0;
 }
+// The public list is a moving window. Never treat its update as an expiry.
+export function flyRows(html, now) {
+  const rows = new Map();
+  for (const [tr] of html.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi)) {
+    const domain = tr.match(/href="https:\/\/www\.flynic\.net\/domain\/([a-z0-9-]+\.ir)"/i)?.[1]?.toLowerCase();
+    const age = tr.replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).match(/<td>\s*(\d+)\s+(ثانیه|دقیقه|ساعت) پیش\s*<\/td>/);
+    if (!domain || !age) continue;
+    const seconds = Number(age[1])*({ثانیه:1,دقیقه:60,ساعت:3600}[age[2]]);
+    if(seconds<86400) rows.set(domain,now-seconds*1000);
+  }
+  return rows;
+}
+async function ingestFly(env,time){
+  const res=await request("https://www.flynic.net/available-domains",{redirect:"manual",headers:{"User-Agent":"NAMGATE/1.5 (+https://namgate-v15.pages.dev)","Accept":"text/html"},signal:AbortSignal.timeout(6000)});
+  if(!res.ok) throw Error("http-"+res.status);
+  const rows=flyRows(await res.text(),Math.min(time,Date.parse(res.headers.get("date"))||time));
+  if(!rows.size) throw Error("format");
+  const db=env.STATUS;
+  const ops=[db.prepare("DELETE FROM flynic WHERE listed<=?").bind(time-86400000)];
+  for(const [domain,listed] of rows){
+    if(allowed(domain)&&listed>time-86400000)
+      ops.push(db.prepare("INSERT OR IGNORE INTO flynic(domain,listed,score) VALUES(?,?,?)").bind(domain,listed,scoreDomain(domain)));
+  }
+  ops.push(db.prepare("INSERT OR REPLACE INTO scans(kind,started,summary) VALUES('fly-feed',?,?)").bind(time,String(rows.size)));
+  await db.batch(ops);
+}
+
 export async function run(env, time, manual = false) {
   const slot = Math.floor(time / 60000) + (manual ? 37 : 0),
     min = Number(env.MIN_SCORE_ALERT || config.min_score_alert);
@@ -593,11 +620,25 @@ export async function run(env, time, manual = false) {
     .bind(time)
     .all();
   const blocked = new Set(pauses.results.map((r) => r.kind.slice(6)));
+  let fly;
+  if(!manual){
+    try{
+      const last=await env.STATUS.prepare("SELECT started FROM scans WHERE kind='fly-feed'").first();
+      if(!last || time-last.started>=240000) await ingestFly(env,time);
+    }catch(e){result.errors.push("flynic-feed-"+(e.message||e.name).slice(0,90))}
+    if(!blocked.has("ir")){
+      fly=await env.STATUS.prepare("SELECT domain FROM flynic WHERE listed>? AND checked<? ORDER BY checked,score DESC,listed DESC LIMIT 1").bind(time-86400000,time-3600000).first();
+      if(fly){
+        const base=fly.domain.split(".")[0];
+        jobs.set(base,{...jobs.get(base),base,fly:true,private:false});
+      }
+    }
+  }
   const batch = [],
     pending = [];
   for (const job of jobs.values()) {
     const { base, sector } = job;
-    if (job.watch && blocked.has("ir")) continue;
+    if ((job.watch || job.fly) && blocked.has("ir")) continue;
     const s = await pair(base, env, blocked);
     const shared = {
       ir_status: s.ir.status,
@@ -632,7 +673,9 @@ export async function run(env, time, manual = false) {
       else result.checked++;
       if (job.private && !prev && !(domain === job.watch.domain && available))
         continue;
-      const score =
+      const fromFly=extension==="ir" && job.fly;
+      if(job.fly && !prev && (!fromFly || scoreDomain(domain)<min)) continue;
+      const score = fromFly ? scoreDomain(domain) :
         prev?.word_origin && !job.word_origin
           ? prev.score
           : investment(job, extension);
@@ -647,8 +690,8 @@ export async function run(env, time, manual = false) {
         expire_date: days(state.date, time) === null ? null : state.date,
         days_until_expiry: days(state.date, time),
         registrar_url: registrar(domain),
-        word_origin: job.word_origin || prev?.word_origin || null,
-        ai_note: note(job) || prev?.ai_note || null,
+        word_origin: fromFly ? "فلای‌نیک" : job.word_origin || prev?.word_origin || null,
+        ai_note: fromFly ? prev?.ai_note || null : note(job) || prev?.ai_note || null,
         alert_sent: available === false ? false : prev?.alert_sent || false,
       };
       batch.push(row);
@@ -688,6 +731,10 @@ export async function run(env, time, manual = false) {
     } catch {
       result.errors.push("telegram");
     }
+  }
+  if(fly){
+    const checked=result.pairs.find(p=>p.base+".ir"===fly.domain);
+    if(checked) await env.STATUS.prepare("UPDATE flynic SET checked=?,status=? WHERE domain=?").bind(checked.ir_status==="unknown"?time-3300000:time,checked.ir_status,fly.domain).run();
   }
   return result;
 }
@@ -744,6 +791,12 @@ export default {
         })),
       );
     try {
+      if(path==="/flynic"){
+        const feed=await env.STATUS.prepare("SELECT started,summary FROM scans WHERE kind='fly-feed'").first();
+        const cutoff=Date.now()-86400000;
+        const {results}=await env.STATUS.prepare("SELECT domain,score,checked,listed FROM flynic WHERE listed>? AND checked>? AND status='available' AND score>=? ORDER BY score DESC").bind(cutoff,Date.now()-7200000,Number(env.MIN_SCORE_ALERT||config.min_score_alert)).all();
+        return json({feed,items:results.map(r=>({...r,toman:estimate(r.score,r.domain),register:registrar(r.domain)}))});
+      }
       if (path === "/status") {
         const last = await env.STATUS.prepare(
           "SELECT finished FROM scans WHERE finished IS NOT NULL ORDER BY finished DESC LIMIT 1",

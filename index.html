@@ -685,6 +685,7 @@
       </section>
       <section id="insights" class="box">
         <div id="tabs">
+          <button data-tab="flynic">تازه‌آزادهای فلای‌نیک</button>
           <button data-tab="picks" aria-pressed="true">
             پیشنهادهای ویژه هوش مصنوعی</button
           ><button data-tab="expiry">دامنه‌های .ir منقضی و نزدیک انقضا</button
@@ -1331,7 +1332,8 @@
           .join("");
       }
       let coverage = null,
-        tab = location.hash === "#expiry" ? "expiry" : "picks",
+        fly = null,
+        tab = location.hash === "#flynic" ? "flynic" : location.hash === "#expiry" ? "expiry" : "picks",
         expiring = [],
         recent = [];
       function expiryCard(r) {
@@ -1372,8 +1374,8 @@
           ).values(),
         ].reverse();
         const rows =
-          tab === "picks" ? picks : tab === "expiry" ? expiring : recent;
-        $("hint").textContent =
+          tab === "flynic" ? fly?.items || [] : tab === "picks" ? picks : tab === "expiry" ? expiring : recent;
+        $("hint").textContent = tab === "flynic" ? "فهرست ۲۴ ساعت اخیر • آزاد در آخرین استعلام ایرنیک • امتیاز ۷۵ به بالا • زمان به‌روزرسانی فهرست، زمان دقیق آزادسازی نیست. آخرین دریافت " + date(fly?.feed?.started) :
           tab === "picks"
             ? "انتخاب با قواعد نام‌گذاری، خوش‌آهنگی و کوتاهی نام • امتیاز بالاتر در اولویت است."
             : tab === "expiry"
@@ -1414,12 +1416,12 @@
             const title = tab === "recent" ? r.base : r.domain;
             return `<div class="insight ${warn ? "urgent" : ""}"><div class="between"><strong dir="ltr" class="domain">${safe(title)}</strong>${tab === "recent" ? "" : '<span class="tag ok">' + fa(r.score) + " / ۱۰۰</span>"}</div>
  ${tab === "picks" ? '<div class="small">' + safe(r.word_origin || "ترکیبی") + " • " + sectorFor(r)[1] + "</div><p>" + safe(r.ai_note) + "</p>" : tab === "expiry" ? expiryCard(r) : ""}
- ${pairLinks(r)}<small>بررسی • ${date(r.checked_at)}</small></div>`;
+ ${tab==="flynic" ? `<p class="ok">آزاد در زمان بررسی</p><p>ارزش تخمینی • ${fa(r.toman)} تومان</p><a class="tag" href="https://www.nic.ir/" target="_blank" rel="noopener">ثبت در ایرنیک ↗</a><br>` : pairLinks(r)}<small>بررسی • ${date(r.checked_at || r.checked)}</small></div>`;
           })
           .join("");
         $("none").textContent = rows.length
           ? ""
-          : !ready
+          : tab==="flynic" ? (fly ? "فعلاً دامنهٔ واجد شرایط تأیید نشده است." : "فهرست فلای‌نیک در دسترس نیست یا در حال دریافت است.") : !ready
             ? "در انتظار اتصال…"
             : tab === "expiry"
               ? "فعلاً سررسید گذشته یا نزدیک تأیید نشده است. دامنه‌های بدون تاریخ معتبر در این بخش فهرست نمی‌شوند."
@@ -1433,7 +1435,7 @@
           history.replaceState(
             null,
             "",
-            tab === "expiry" ? "#expiry" : location.pathname,
+            tab === "flynic" ? "#flynic" : tab === "expiry" ? "#expiry" : location.pathname,
           );
           extras();
         }
@@ -1452,11 +1454,17 @@
       }
 
       extras();
-      if (tab === "expiry") $("insights").scrollIntoView();
+      if (["expiry","flynic"].includes(tab)) $("insights").scrollIntoView();
       let generation = 0;
       async function load() {
         const current = ++generation;
         $("refresh").disabled = true;
+        fetch(api+"/flynic",{cache:"no-store",signal:AbortSignal.timeout(9000)})
+          .then(r=>r.ok?r.json():null).catch(()=>null).then(payload=>{
+            if(current!==generation)return;
+            fly=Array.isArray(payload?.items)?payload:null;
+            extras();
+          });
         const status = fetch(api + "/status", {
           signal: AbortSignal.timeout(9000),
         })

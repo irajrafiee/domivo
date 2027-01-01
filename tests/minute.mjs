@@ -102,3 +102,11 @@ assert.equal(
   expiryInfo("Registry Expiry Date: 2027-02-03T00:00:00Z").expire_date,
   "2027-02-03",
 );
+const {flyRows,scoreDomain} = await import(
+  "data:text/javascript;base64," + Buffer.from(source).toString("base64")
+);
+const link = (domain,age) => `<tr><td><a href="https://www.flynic.net/domain/${domain}">link</a></td><td>${age} پیش</td></tr>`;
+const feed = flyRows(link("websolo.ir","۲ دقیقه")+link("late.ir","۲۴ ساعت")+link("bad.ir","دیروز")+link("foo.com","۲ ثانیه"),200000);
+assert.deepEqual([...feed],[["websolo.ir",80000]]);
+assert.equal(scoreDomain("websolo.ir"),80);
+assert.equal(scoreDomain("biigdata.ir"),75);
