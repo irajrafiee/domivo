@@ -626,6 +626,9 @@
       #none {
         padding: 12px 20px;
       }
+      #coverage[hidden] {
+        display: none;
+      }
     </style>
   </head>
   <body>
@@ -688,6 +691,12 @@
           ><button data-tab="recent">آخرین استعلام‌های جفتی</button>
         </div>
         <p class="heading muted" id="hint"></p>
+        <div
+          id="coverage"
+          class="flex wrap"
+          hidden
+          style="padding: 0 18px 14px"
+        ></div>
         <div id="special"></div>
         <p id="none" class="muted"></p>
       </section>
@@ -1321,7 +1330,8 @@
           })
           .join("");
       }
-      let tab = "picks",
+      let coverage = null,
+        tab = location.hash === "#expiry" ? "expiry" : "picks",
         expiring = [],
         recent = [];
       function extras() {
@@ -1341,8 +1351,28 @@
           tab === "picks"
             ? "انتخاب با قواعد نام‌گذاری، خوش‌آهنگی و کوتاهی نام • امتیاز بالاتر در اولویت است."
             : tab === "expiry"
-              ? "دامنه‌های پایش‌شده با امتیاز حداقل ۵۰ و تاریخ انقضای معتبر • انقضا به معنای آزاد شدن نیست."
+              ? "انقضا در کمتر از ۳۰ روز • حداقل امتیاز ۵۰ • انقضا به معنای آزاد شدن نیست."
               : "آخرین بررسی‌ها به تفکیک دو پسوند • وضعیت نامشخص نشانهٔ آزاد بودن نیست.";
+        $("coverage").hidden = tab !== "expiry" || !coverage;
+        if (coverage) {
+          const c = coverage;
+          $("coverage").innerHTML = [
+            ["در فهرست", c.total],
+            ["بررسی‌شده", c.checked],
+            ["بدون تاریخ اعلامی", c.undated],
+            ["استعلام نامشخص", c.unknown_count],
+            ["کمتر از ۳۰ روز", expiring.length],
+          ]
+            .map(
+              ([label, n]) =>
+                '<span class="tag">' +
+                label +
+                ' <b class="ok">' +
+                fa(n) +
+                "</b></span>",
+            )
+            .join("");
+        }
         $("special").innerHTML = rows
           .map((r) => {
             const warn = tab === "expiry" && r.days_until_expiry < 30;
@@ -1357,7 +1387,7 @@
           : !ready
             ? "در انتظار اتصال…"
             : tab === "expiry"
-              ? "فعلاً دامنه‌ای با امتیاز و تاریخ انقضای واجد شرایط وجود ندارد."
+              ? "هنوز انقضای کمتر از ۳۰ روز تأیید نشده است. برای دامنه‌های بدون تاریخ اعلامی، زمان انقضا مشخص نیست."
               : tab === "picks"
                 ? "هنوز پیشنهاد واجد شرایطی ثبت نشده است."
                 : "هنوز اسکن جفتی ثبت نشده است.";
@@ -1365,6 +1395,11 @@
       $("tabs").onclick = (e) => {
         if (e.target.dataset.tab) {
           tab = e.target.dataset.tab;
+          history.replaceState(
+            null,
+            "",
+            tab === "expiry" ? "#expiry" : location.pathname,
+          );
           extras();
         }
       };
@@ -1382,6 +1417,7 @@
       }
 
       extras();
+      if (tab === "expiry") $("insights").scrollIntoView();
       let generation = 0;
       async function load() {
         const current = ++generation;
@@ -1416,6 +1452,7 @@
           const extra = await Promise.all([
             rpc("expiring"),
             rpc("recent"),
+            rpc("coverage"),
           ]).catch(() => null);
           if (current !== generation) return;
           data = list
@@ -1435,9 +1472,10 @@
             });
           ready = true;
           if (extra) {
-            [expiring, recent] = extra;
+            [expiring, recent, [coverage]] = extra;
             extras();
           } else {
+            $("coverage").hidden = true;
             $("special").replaceChildren();
             $("none").textContent = "دریافت بخش‌های ویژه ناموفق بود.";
           }

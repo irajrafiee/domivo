@@ -1,4 +1,24 @@
 import { connect } from "cloudflare:sockets";
+export function expiryInfo(body) {
+  // Keep field names only. Contact details and DNS values never leave the parser.
+  const fields = [
+    ...new Set(
+      [...body.matchAll(/^([a-z][a-z-]{0,40}):/gim)].map((x) =>
+        x[1].toLowerCase(),
+      ),
+    ),
+  ].sort();
+  const match = body.match(
+    /^(expire-date|expiry-date|expiration date|registry expiry date|expires|expires-on):[ \t]*(\d{4}[-/]\d{2}[-/]\d{2})(?:[T \t].*)?\r?$/im,
+  );
+  const date = match?.[2].replaceAll("/", "-");
+  const valid = days(date, Date.now()) !== null;
+  return {
+    expire_date: valid ? date : null,
+    expiry_source: valid ? match[1].toLowerCase() : null,
+    registry_fields: fields.join(","),
+  };
+}
 async function directIR(domain) {
   const socket = connect({ hostname: "whois.nic.ir", port: 43 });
   let timedOut = false;
@@ -24,8 +44,7 @@ async function directIR(domain) {
     if (match?.[1].toLowerCase() === domain)
       return {
         is_available: false,
-        expire_date:
-          body.match(/^expire-date:\s*(\d{4}-\d\d-\d\d)/im)?.[1] || null,
+        ...expiryInfo(body),
       };
     if (!match && /^%?\s*(?:ERROR:101: )?no entries found\.?\s*$/im.test(body))
       return { is_available: true, expire_date: null };
@@ -333,6 +352,8 @@ async function lookup(base, ext, env, blocked) {
     return {
       status: r.is_available ? "available" : "registered",
       date: r.expire_date,
+      fields: r.registry_fields,
+      source: r.expiry_source,
     };
   } catch (e) {
     const delay = /429|rate|quota/i.test(e.message) ? 900000 : 60000;
@@ -361,7 +382,7 @@ function investment(job, ext) {
 }
 async function watch(env, w, s, now) {
   const dom = w.domain;
-  const score = scoreDomain(dom);
+  const score = w.investment_score ?? scoreDomain(dom);
   const irDate = days(s.ir.date, now);
   const row = {
     domain: dom,
@@ -372,12 +393,20 @@ async function watch(env, w, s, now) {
     expire_date: irDate === null ? null : s.ir.date,
     days_until_expiry: irDate,
     notified_expiry: w.notified_expiry,
+    registry_fields: s.ir.fields ?? null,
+    expiry_source: s.ir.source ?? null,
   };
   const save = () =>
     database(env, "namgate_checks?on_conflict=domain", "POST", row);
   await save();
   if (w.native) {
-    const { notified_expiry, domain, ...patch } = row;
+    const {
+      notified_expiry,
+      domain,
+      registry_fields,
+      expiry_source,
+      ...patch
+    } = row;
     const ext = dom.split(".")[1],
       state = s[ext];
     patch.is_available =
@@ -413,11 +442,11 @@ async function watch(env, w, s, now) {
 export async function run(env, time, manual = false) {
   const slot = Math.floor(time / 60000) + (manual ? 37 : 0),
     min = Number(env.MIN_SCORE_ALERT || config.min_score_alert);
-  const [w] = manual
+  const queue = manual
     ? []
     : await database(
         env,
-        "namgate_queue?order=checked_at.asc.nullsfirst,domain.asc&limit=1",
+        "namgate_queue?order=checked_at.asc.nullsfirst,domain.asc&limit=4",
       );
   const regular = generate(Math.floor(slot / 6))[slot % 6];
   let second = { base: regular.domain.split(".")[0], sector: regular.sector };
@@ -433,7 +462,8 @@ export async function run(env, time, manual = false) {
   if (config.modules.sector_opportunities) jobs.set(second.base, second);
   const pick = persian(slot);
   jobs.set(pick.base, pick);
-  if (w) {
+  for (const [index, w] of queue.entries()) {
+    if (index > 0 && w.checked_at) break;
     const base = w.domain.split(".")[0];
     jobs.set(base, {
       ...(jobs.get(base) || { base, sector: w.sector, private: true }),
@@ -451,6 +481,7 @@ export async function run(env, time, manual = false) {
     pending = [];
   for (const job of jobs.values()) {
     const { base, sector } = job;
+    if (job.watch && blocked.has("ir")) continue;
     const s = await pair(base, env, blocked);
     const shared = {
       ir_status: s.ir.status,
@@ -483,7 +514,8 @@ export async function run(env, time, manual = false) {
       if (available === null)
         result.errors.push(job.private ? "watchlist" : domain);
       else result.checked++;
-      if (job.private && !prev && !(domain === w.domain && available)) continue;
+      if (job.private && !prev && !(domain === job.watch.domain && available))
+        continue;
       const score =
         prev?.word_origin && !job.word_origin
           ? prev.score

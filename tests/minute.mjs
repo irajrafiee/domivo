@@ -9,7 +9,7 @@ const source = readFileSync("worker.js", "utf8")
     'import config from "./config.json";',
     "const config=" + readFileSync("config.json", "utf8") + ";",
   );
-const { persian, generate, days, expiring, pair } = await import(
+const { persian, generate, days, expiring, pair, expiryInfo } = await import(
   "data:text/javascript;base64," + Buffer.from(source).toString("base64")
 );
 const roots = new Set();
@@ -55,4 +55,14 @@ globalThis.fetch = async () =>
 assert.equal((await pair("sample", env)).com.status, "available");
 console.log(
   "Passed: vocabulary, UTC dates, expiry deduplication, independent errors and RDAP.",
+);
+assert.equal(
+  expiryInfo("domain: sample.ir\r\nexpire-date:\t2027-01-20\r\n").expire_date,
+  "2027-01-20",
+);
+assert.equal(expiryInfo("last-updated: 2027-01-21\n").expire_date, null);
+assert.equal(expiryInfo("expire-date: 2027-02-31").expire_date, null);
+assert.equal(
+  expiryInfo("Registry Expiry Date: 2027-02-03T00:00:00Z").expire_date,
+  "2027-02-03",
 );
