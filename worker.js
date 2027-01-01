@@ -760,11 +760,109 @@ export async function accountFly(env, time, get = request) {
   };
 }
 
+// Reusable naming cues, never full-domain overrides.
+const brandCues = [
+  [10, "web code app bot cloud dev", "خدمات دیجیتال"],
+  [12, "solo plus nova pro", "برند مستقل"],
+  [10, "yek tak", "تمایز محصول"],
+  [10, "dana kala yar", "فروشگاه ایرانی"],
+  [10, "digit smart tech", "محصولات فناوری"],
+  [10, "bay shop cart buy", "بازار آنلاین"],
+  [8, "hal rang art negar", "هنر و طراحی"],
+  [6, "soda", "تجارت"],
+  [7, "host server net", "میزبانی و شبکه"],
+  [8, "tv film vid", "رسانه"],
+  [7, "scan lab", "ابزار بررسی"],
+  [14, "data", "تحلیل داده"],
+  [10, "pay fin cash fund", "خدمات مالی"],
+  [9, "safar trip tour inn", "گردشگری"],
+  [9, "bar ride ship pik", "حمل‌ونقل"],
+  [9, "sun volt eco", "انرژی"],
+  [8, "ava gol mah rooz shad", "برند فارسی"],
+].flatMap(([points, words, use]) =>
+  words.split(" ").map((word) => ({ word, points, use })),
+);
+export function flyBrand(domain) {
+  if (!allowed(domain) || !domain.endsWith(".ir"))
+    return { score: 0, reason: "خارج از معیار نام‌گذاری" };
+  const name = domain.slice(0, -3);
+  const vowels = (name.match(/[aeiou]/g) || []).length;
+  const easy =
+    vowels / name.length >= 0.25 &&
+    vowels / name.length <= 0.7 &&
+    !/[^aeiou]{4}/.test(name);
+  const confusing = /([a-z])\1\1|ii|uu/.test(name);
+  const repeat = /^([a-z]{3,4})\1$/.test(name);
+  const soft = /^[aeiou][^aeiou][aeiou][^aeiou](ie|ia|io|a|o)$/.test(name);
+  const matches = brandCues
+    .filter((c) => name.startsWith(c.word) || name.endsWith(c.word))
+    .sort((a, b) => b.word.length - a.word.length);
+  const first = matches.find((c) => name.startsWith(c.word));
+  const last = matches.find(
+    (c) =>
+      name.endsWith(c.word) &&
+      (!first || c.word.length + first.word.length <= name.length),
+  );
+  const cues = [first, last].filter(Boolean);
+  const market = Math.min(
+    22,
+    cues.reduce((n, c) => n + c.points, 0),
+  );
+  const score = Math.min(
+    100,
+    43 +
+      3 * (9 - name.length) +
+      (easy ? 12 : 0) +
+      (confusing ? -4 : 8) +
+      market +
+      (repeat ? 5 : soft ? 12 : 0),
+  );
+  const reason = [
+    repeat
+      ? "تکرار دو بخش یکسان، به‌خاطر سپردن نام را آسان می‌کند."
+      : soft
+        ? "شروع و پایان صدادار، تلفظ نرمی برای برندهای مد و زیبایی می‌سازد."
+        : easy
+          ? "توزیع حروف صدادار، تلفظ نام را روان می‌کند."
+          : "نام کوتاه است، ولی تلفظ حروف کنار هم را باید آزمود.",
+    ...cues.map((c) => "«" + c.word + "» به " + c.use + " اشاره دارد."),
+    confusing ? "تکرار حروف خطر اشتباه تایپی دارد." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return { score, reason };
+}
+async function refreshScores(db, time) {
+  if (await db.prepare("SELECT 1 FROM scans WHERE kind='fly-brand-v1'").first())
+    return;
+  const { results } = await db
+    .prepare("SELECT domain,score FROM flynic WHERE listed>?")
+    .bind(time - 86400000)
+    .all();
+  const updates = results
+    .map((r) => [r.domain, flyBrand(r.domain).score])
+    .filter(([, s], i) => s !== results[i].score);
+  for (let i = 0; i < updates.length; i += 200) {
+    await db
+      .prepare(
+        "UPDATE flynic SET score=json_extract(j.value,'$[1]'),checked=0,status='unknown' FROM json_each(?) j WHERE domain=json_extract(j.value,'$[0]')",
+      )
+      .bind(JSON.stringify(updates.slice(i, i + 200)))
+      .run();
+  }
+  await db
+    .prepare(
+      "INSERT OR IGNORE INTO scans(kind,started) VALUES('fly-brand-v1',?)",
+    )
+    .bind(time)
+    .run();
+}
+
 function archiveFly(db, rows) {
   const entries = Array.from(rows, ([domain, listed]) => [
     domain,
     listed,
-    allowed(domain) ? scoreDomain(domain) : 0,
+    flyBrand(domain).score,
   ]);
   const ops = [];
   for (let i = 0; i < entries.length; i += 200) {
@@ -860,15 +958,18 @@ export async function run(env, time, manual = false) {
     .bind(time)
     .all();
   const blocked = new Set(pauses.results.map((r) => r.kind.slice(6)));
-  let fly;
+  let selected = [];
   if (!manual) {
+    await refreshScores(env.STATUS, time);
     if (!blocked.has("ir")) {
-      fly = await env.STATUS.prepare(
-        "SELECT domain FROM flynic WHERE listed>? AND checked<? AND score>0 AND score>=? ORDER BY checked,score DESC,listed DESC LIMIT 1",
-      )
-        .bind(time - 86400000, time - 3600000, min)
-        .first();
-      if (fly) {
+      selected = (
+        await env.STATUS.prepare(
+          "SELECT domain FROM flynic WHERE listed>? AND checked<? AND score>0 AND (score>=? OR (checked=0 AND domain IN (SELECT domain FROM domain_alerts WHERE state='sent'))) ORDER BY checked,score DESC,listed DESC LIMIT 2",
+        )
+          .bind(time - 86400000, time - 3600000, min)
+          .all()
+      ).results;
+      for (const fly of selected) {
         const base = fly.domain.split(".")[0];
         jobs.set(base, { ...jobs.get(base), base, fly: true, private: false });
       }
@@ -913,10 +1014,12 @@ export async function run(env, time, manual = false) {
       else result.checked++;
       if (job.private && !prev && !(domain === job.watch.domain && available))
         continue;
-      const fromFly = extension === "ir" && job.fly;
-      if (job.fly && !prev && (!fromFly || scoreDomain(domain) < min)) continue;
+      const fromFly =
+        extension === "ir" && (job.fly || prev?.word_origin === "فلای‌نیک");
+      if (job.fly && !prev && (!fromFly || flyBrand(domain).score < min))
+        continue;
       const score = fromFly
-        ? scoreDomain(domain)
+        ? flyBrand(domain).score
         : prev?.word_origin && !job.word_origin
           ? prev.score
           : investment(job, extension);
@@ -974,6 +1077,9 @@ export async function run(env, time, manual = false) {
             branding(r.score) +
             "  ·  " +
             (r.word_origin || "ترکیبی"),
+          ...(r.word_origin === "فلای‌نیک"
+            ? ["🔎 " + flyBrand(r.domain).reason]
+            : []),
           "💰 ارزش تخمینی • " + price,
           '<a href="' + r.registrar_url + '">بررسی و ثبت</a>',
         ].join("\n");
@@ -1003,7 +1109,7 @@ export async function run(env, time, manual = false) {
       result.errors.push("telegram");
     }
   }
-  if (fly) {
+  for (const fly of selected) {
     const checked = result.pairs.find((p) => p.base + ".ir" === fly.domain);
     if (checked)
       await env.STATUS.prepare(
@@ -1178,6 +1284,7 @@ export default {
             : null,
           items: results.map((r) => ({
             ...r,
+            reason: flyBrand(r.domain).reason,
             toman: estimate(r.score, r.domain),
             register: registrar(r.domain),
           })),

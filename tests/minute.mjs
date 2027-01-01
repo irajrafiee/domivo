@@ -199,3 +199,26 @@ const expired = await accountFly(
 );
 assert.equal(expired.coverage.reason, "http-401");
 console.log("Passed: account feed, four pages and expired access");
+const { flyBrand } = await import(
+  "data:text/javascript;base64," + Buffer.from(source).toString("base64")
+);
+for (const [name, score] of Object.entries({
+  websolo: 91,
+  yekdana: 89,
+  digitbay: 86,
+  adelie: 84,
+  halerang: 82,
+  sodahost: 79,
+  loflof: 77,
+  tvscan: 75,
+  biigdata: 68,
+  google: 0,
+  "x-yar": 0,
+  abc12: 0,
+})) {
+  const actual = flyBrand(name + ".ir");
+  assert.equal(actual.score, score, name);
+  assert.ok(actual.reason);
+}
+assert.ok(flyBrand("paynova.ir").score >= 75);
+console.log("Passed: FlyNic brand calibration and exclusions");

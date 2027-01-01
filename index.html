@@ -685,6 +685,7 @@
       </section>
       <section id="insights" class="box">
         <div id="tabs">
+          <button data-tab="brands">برترین‌های فلای‌نیک</button>
           <button data-tab="flynic">تازه‌آزادهای فلای‌نیک</button>
           <button data-tab="picks" aria-pressed="true">
             پیشنهادهای ویژه هوش مصنوعی</button
@@ -1341,7 +1342,7 @@
       }
       let coverage = null,
         fly = null,
-        tab = location.hash === "#flynic" ? "flynic" : location.hash === "#expiry" ? "expiry" : "picks",
+        tab = location.hash === "#brands" ? "brands" : location.hash === "#flynic" ? "flynic" : location.hash === "#expiry" ? "expiry" : "picks",
         expiring = [],
         recent = [];
       function expiryCard(r) {
@@ -1395,14 +1396,14 @@
           ).values(),
         ].reverse();
         const rows =
-          tab === "flynic" ? fly?.items || [] : tab === "picks" ? picks : tab === "expiry" ? expiring : recent;
-        $("hint").textContent = tab === "flynic" ? "فهرست ۲۴ ساعت اخیر • آزاد در آخرین استعلام ایرنیک • امتیاز ۷۵ به بالا • زمان به‌روزرسانی فهرست، زمان دقیق آزادسازی نیست. آخرین دریافت " + date(fly?.feed?.started) :
+          tab === "brands" ? fly?.items || [] : tab === "flynic" ? [] : tab === "picks" ? picks : tab === "expiry" ? expiring : recent;
+        $("hint").textContent = tab === "brands" ? "آزاد در آخرین بررسی ایرنیک • امتیاز تحلیلی ۷۵ به بالا بر اساس کوتاهی، تلفظ، املا و کاربرد تجاری • ارزش تخمینی با هزینهٔ ثبت تفاوت دارد." : tab === "flynic" ? "فهرست ۲۴ ساعت اخیر • زمان به‌روزرسانی فهرست، زمان دقیق آزادسازی نیست. آخرین دریافت " + date(fly?.feed?.started) :
           tab === "picks"
             ? "انتخاب با قواعد نام‌گذاری، خوش‌آهنگی و کوتاهی نام • امتیاز بالاتر در اولویت است."
             : tab === "expiry"
               ? "سررسید گذشته یا کمتر از ۲۴ ساعت • تاریخ بدون ساعت فقط تا امروز به وقت تهران • حداقل امتیاز ۵۰"
               : "آخرین بررسی‌ها به تفکیک دو پسوند • وضعیت نامشخص نشانهٔ آزاد بودن نیست.";
-        if(tab==="flynic" && fly?.coverage){
+        if(["brands","flynic"].includes(tab) && fly?.coverage){
           const c=fly.coverage, b=fly.browser;
           $("hint").textContent += (c.source==="account"?" • حساب روی کلود ":" • دسترسی عمومی کلود ")+fa(c.read)+" از "+fa(c.pages)+" صفحه"+(c.reason==="login-required"?" (ادامه نیازمند ورود)":"")+
             (c.complete?" • پوشش کامل این نوبت":" • پوشش ناقص")+(c.accountError?" • خطای اتصال حساب":"")+(Date.now()-c.at>150000?" • گزارش قدیمی":"")+(b?" • آخرین دریافت مرورگر "+fa(b.unique)+" دامنه در "+fa(b.read)+" صفحه • "+date(b.at)+(Date.now()-b.at>150000?" (قدیمی)":""):" • گزارشی از افزونه نیست");
@@ -1437,17 +1438,23 @@
             .join("");
         }
         $("special").innerHTML = rows
-          .map((r) => {
+          .map((r,index) => {
+            if(tab==="brands")return `<article class="insight" style="border-top:3px solid var(--gold)">
+              <div class="between"><strong dir="ltr" class="domain">${safe(r.domain)}</strong><span class="tag ok">${fa(r.score)} / ۱۰۰</span></div>
+              <small>رتبهٔ ${fa(index+1)} • آزاد در زمان استعلام • ${date(r.checked)}</small>
+              <p>${safe(r.reason||"")}</p>
+              <div class="between flex wrap"><b>${fa(r.toman)} تومان</b><a href="https://www.nic.ir/" class="tag ok" target="_blank" rel="noopener noreferrer">ثبت در ایرنیک ↗</a></div>
+            </article>`;
             const warn = tab === "expiry";
             const title = tab === "recent" ? r.base : r.domain;
             return `<div class="insight ${warn ? "urgent" : ""}"><div class="between"><strong dir="ltr" class="domain">${safe(title)}</strong>${tab === "recent" ? "" : '<span class="tag ok">' + fa(r.score) + " / ۱۰۰</span>"}</div>
  ${tab === "picks" ? '<div class="small">' + safe(r.word_origin || "ترکیبی") + " • " + sectorFor(r)[1] + "</div><p>" + safe(r.ai_note) + "</p>" : tab === "expiry" ? expiryCard(r) : ""}
- ${tab==="flynic" ? `<p class="ok">آزاد در زمان بررسی</p><p>ارزش تخمینی • ${fa(r.toman)} تومان</p><a class="tag" href="https://www.nic.ir/" target="_blank" rel="noopener">ثبت در ایرنیک ↗</a><br>` : pairLinks(r)}<small>بررسی • ${date(r.checked_at || r.checked)}</small></div>`;
+ ${pairLinks(r)}<small>بررسی • ${date(r.checked_at)}</small></div>`;
           })
           .join("");
-        $("none").textContent = rows.length
+        $("none").textContent = tab==="flynic" && fly ? "" : rows.length
           ? ""
-          : tab==="flynic" ? (fly ? "فعلاً دامنهٔ واجد شرایط تأیید نشده است." : "فهرست فلای‌نیک در دسترس نیست یا در حال دریافت است.") : !ready
+          : ["brands","flynic"].includes(tab) ? (fly ? "فعلاً دامنهٔ واجد شرایط تأیید نشده است." : "فهرست فلای‌نیک در دسترس نیست یا در حال دریافت است.") : !ready
             ? "در انتظار اتصال…"
             : tab === "expiry"
               ? "فعلاً سررسید گذشته یا نزدیک تأیید نشده است. دامنه‌های بدون تاریخ معتبر در این بخش فهرست نمی‌شوند."
@@ -1461,7 +1468,7 @@
           history.replaceState(
             null,
             "",
-            tab === "flynic" ? "#flynic" : tab === "expiry" ? "#expiry" : location.pathname,
+            tab === "brands" ? "#brands" : tab === "flynic" ? "#flynic" : tab === "expiry" ? "#expiry" : location.pathname,
           );
           extras();
         }
@@ -1480,7 +1487,7 @@
       }
 
       extras();
-      if (["expiry","flynic"].includes(tab)) $("insights").scrollIntoView();
+      if (["expiry","flynic","brands"].includes(tab)) $("insights").scrollIntoView();
       let generation = 0;
       async function load() {
         const current = ++generation;
@@ -1543,7 +1550,7 @@
           if (extra) {
             [expiring, recent, [coverage]] = extra;
             extras();
-          } else if(tab==="flynic"){extras();} else {
+          } else if(["brands","flynic"].includes(tab)){extras();} else {
             $("coverage").hidden = true;
             $("special").replaceChildren();
             $("none").textContent = "دریافت بخش‌های ویژه ناموفق بود.";
