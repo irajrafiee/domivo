@@ -1363,7 +1363,17 @@ export default {
         const last = await env.STATUS.prepare(
           "SELECT finished FROM scans WHERE finished IS NOT NULL ORDER BY finished DESC LIMIT 1",
         ).first();
-        return json({ finished: last?.finished || null });
+        const [cron, telegram, queue] = await Promise.all([
+          env.STATUS.prepare("SELECT finished,summary FROM scans WHERE kind='cron'").first(),
+          env.STATUS.prepare("SELECT MAX(CASE WHEN state='sent' THEN claimed END) AS lastSentClaim, COUNT(CASE WHEN state='pending' THEN 1 END) AS pending FROM domain_alerts").first(),
+          env.STATUS.prepare("SELECT COUNT(*) AS waiting FROM flynic WHERE listed>? AND score>=75 AND (checked=0 OR status='unknown' OR checked<?)")
+            .bind(Date.now()-86400000, Date.now()-7200000).first(),
+        ]);
+        const pairs=JSON.parse(cron?.summary || "{}")?.pairs || [];
+        const answered=ext=>pairs.filter(p=>["available","registered"].includes(p[ext+"_status"])).length;
+        return json({ finished:last?.finished || null, cron:cron?.finished || null,
+          sample:pairs.length, ir:answered("ir"), com:answered("com"),
+          telegram, waiting:queue.waiting });
       }
       if (req.method !== "POST") return json({}, 404);
       if (path === "/scan") {

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>مرکز فرماندهی NAMGATE Domain Intelligence v1.5</title>
+    <title>مرکز فرماندهی NAMGATE Domain Intelligence v1.6</title>
     <link
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap"
@@ -646,7 +646,61 @@
       #wordTools input{background:var(--sub);color:var(--text);border:1px solid var(--line);padding:10px 14px;border-radius:10px;min-width:0;max-width:100%;font:inherit}
       #wordTools select{min-width:0}
       [data-word]{flex:1;white-space:nowrap}
-    </style>
+          html{scroll-padding-top:16px}
+      #quick{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+      #quick a,.goBuy{padding:9px 13px;color:var(--text);text-decoration:none;border:1px solid var(--line);border-radius:11px;font-size:13px}
+      #quick a:hover,#quick a:focus-visible{border-color:var(--mint)}
+      #gold{margin-bottom:18px}
+      #goldList{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:12px;align-items:start}
+      .pick{padding:15px;background:linear-gradient(140deg,color-mix(in srgb,var(--mint) 7%,var(--panel)),var(--panel));border:1px solid var(--line);border-radius:17px;min-width:0}
+      .pick .domain{font-size:18px}
+      .pick p{margin:10px 0;font-size:13px}
+      .pick summary,#health summary{cursor:pointer;line-height:2.2}
+      .pick details{font-size:12px;margin:10px 0}
+      .pick summary{color:var(--blue)}
+      .pick .mini{font-size:20px}
+      .goBuy{background:var(--mint);color:var(--bg);font-weight:700;flex:1;text-align:center}
+      #health{margin:12px 0;padding:9px 15px}
+      #signals{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin:12px 0}
+      #signals div{background:var(--sub);border-radius:10px;padding:12px;line-height:2;font-size:13px}
+      #signals small{display:block}
+      #goldList:empty{display:none}
+      #goldEmpty{padding:14px 0}
+      #goldEmpty:empty{display:none}
+      @media(max-width:1160px){
+        #goldList{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:8px}
+        .pick{flex:0 0 min(85%,290px);scroll-snap-align:start}
+      }
+      @media(max-width:760px){
+        body{padding-bottom:84px}
+        #quick{position:fixed;inset:auto 0 0;z-index:20;justify-content:space-evenly;background:var(--panel);margin:0;border-top:1px solid var(--line);gap:0;padding:6px 0 calc(6px + env(safe-area-inset-bottom))}
+        #quick a{padding:12px 4px;border:none;font-size:12px}
+        #quick a:focus,#quick a:hover{color:var(--mint);background:var(--sub)}
+        #toast{bottom:84px}
+        #results .scroller{max-height:none;overflow:visible}
+        #results table,#rows{display:block;min-width:0;width:100%;white-space:normal}
+        #results thead{display:none}
+        #rows tr{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px;margin:12px;padding:14px;border-radius:14px;background:var(--bg);border:1px solid var(--line)}
+        #rows td{border:none;padding:0;overflow-wrap:anywhere;font-size:12px}
+        #rows td:first-child{grid-column:2;grid-row:1/3}
+        #rows td:nth-child(2){grid-row:1;grid-column:1}
+        #rows td:nth-child(2)>div{justify-content:flex-end;gap:4px;flex-wrap:wrap}
+        #rows td:nth-child(3) br,#rows td:first-child br{display:none}
+        #rows td:nth-child(3) small{margin-right:6px}
+        #rows td:nth-child(5){grid-column:1/-1}
+        #rows td:nth-child(5){display:flex;align-items:center;gap:6px}
+        #rows td:nth-child(5):before{content:"اسکن"}
+        #rows td:nth-child(5) b:before{content:"سرمایه‌گذاری ";color:var(--muted)}
+        #rows tr{scroll-margin-bottom:90px}
+        #rows td:nth-child(7),#rows td:nth-child(8),#rows td:nth-child(9){grid-column:1/-1}
+        #rows td:nth-child(7):before{content:"برآورد ارزش • "}
+        #rows td:nth-child(9){border-top:1px solid var(--line);padding-top:6px}
+        #rows .duo{flex-wrap:wrap;gap:6px}
+        #rows .duo a{padding:6px 0}
+        #rows .mini{min-width:36px;min-height:36px}
+        #rows .domain{font-size:14px}
+      }
+</style>
   </head>
   <body>
     <header>
@@ -666,7 +720,7 @@
           <div>
             <h1>مرکز فرماندهی <span class="brand">NAMGATE</span></h1>
             <div dir="ltr" class="small titleEn">
-              Domain Intelligence &nbsp; <span class="ver">v1.5</span>
+              Domain Intelligence &nbsp; <span class="ver">v1.6</span>
             </div>
           </div>
         </div>
@@ -677,7 +731,7 @@
         </div>
       </div>
     </header>
-    <main>
+    <main id="home">
       <div class="flex wrap status">
         <span id="connection" role="status">اتصال به Supabase…</span
         ><span id="last">آخرین اسکن —</span
@@ -686,6 +740,16 @@
         >
       </div>
       <div class="box" id="report" role="status"></div>
+      <nav id="quick" aria-label="پرش به بخش‌ها">
+        <a href="#home">خانه</a><a href="#results">جست‌وجو</a><a href="#insights">کشف نام</a><a href="#desk">مقایسه</a><a href="#health">سلامت</a>
+      </nav>
+      <section id="gold">
+        <div class="between wrap"><h2>فرصت‌های طلایی</h2><small>حداکثر ۵ نام • تأیید دو ساعت اخیر • امتیاز سرمایه‌گذاری ۷۵+</small></div>
+        <p id="goldEmpty" class="muted"></p><div id="goldList"></div>
+      </section>
+      <details id="health" class="box"><summary>سلامت سرویس‌ها • <b id="pulse">در انتظار بررسی</b></summary>
+        <div id="signals"></div><small>تعداد پاسخ‌های قطعی فقط برای نمونه‌های عمومی آخرین چرخه است. وضعیت نامشخص نشانهٔ آزادی نیست.</small>
+      </details>
       <section class="grid" id="stats" aria-label="آمار کل"></section>
       <section class="charts">
         <article class="box">
@@ -721,7 +785,7 @@
           <input id="wordQ" type="search" aria-label="جستجوی واژه" placeholder="فارسی، لاتین، معنا یا کاربرد">
           <select id="wordSector" aria-label="حوزه واژه"><option value="">همه حوزه‌ها</option></select>
           <select id="wordExt" aria-label="آزادی پسوند"><option value="">همه وضعیت‌ها</option><option value="ir">آزاد .ir</option><option value="com">آزاد .com</option></select>
-          <select id="wordOrder" aria-label="ترتیب واژه‌ها"><option value="top">بیشترین امتیاز</option><option value="short">کوتاه‌ترین</option></select>
+          <select id="wordOrder" aria-label="ترتیب واژه‌ها"><option value="investor">امتیاز سرمایه‌گذاری</option><option value="top">امتیاز اسکن</option><option value="short">کوتاه‌ترین</option></select>
           <span id="wordCount" class="tag ok"></span><button id="wordDesk">مشاهده میز مقایسه</button>
           <small>برای مقایسه، دکمهٔ + کنار پسوند را بزنید.</small>
         </div>
@@ -777,7 +841,7 @@
           </div>
           <button id="star">★ فقط نشان‌دارها</button>
           <label class="flex small"
-            >حداقل امتیاز <b class="ok" id="score"></b
+            >حداقل امتیاز اسکن <b class="ok" id="score"></b
             ><input id="min" type="range" min="0" max="100" value="75"
           /></label>
           <select id="sort" aria-label="مرتب‌سازی">
@@ -810,7 +874,7 @@
                 <th>نام دامنه</th>
                 <th>تلفظ و منشأ</th>
                 <th>حوزه و تقاضا</th>
-                <th>امتیاز</th>
+                <th>اسکن / سرمایه‌گذاری</th>
                 <th>برندینگ</th>
                 <th>ارزش تخمینی</th>
                 <th>آخرین بررسی</th>
@@ -935,7 +999,7 @@
         ext: "",
         star: false,
         min: 75,
-        sort: "top",
+        sort: "investor",
         sector: "",
       };
       let state = { ...defaults, theme: "dark", favs: [] },
@@ -981,7 +1045,7 @@
           const r=data.find(x=>x.domain===domain);
           card.querySelector(".details").innerHTML=!r||!online
             ? '<p class="oldCheck">وضعیت فعلی قابل تأیید نیست.</p>'
-            : '<div class="between"><strong class="ok">'+fa(r.score)+' از ۱۰۰</strong><b>'+fa(price(r))+' '+r.unit+'</b></div>'+
+            : '<div class="between"><strong class="ok">'+fa(r.score)+' اسکن • '+fa(r.rank.total)+' سرمایه‌گذاری</strong><b>'+fa(price(r))+' '+r.unit+'</b></div>'+
               '<div>'+safe(r.speech)+' • '+sectorFor(r)[1]+'</div><small>'+safe(r.ai_note||brand(r.score))+'</small>'+
               '<div class="'+(inHours(r,2)?"muted":"oldCheck")+'">'+(inHours(r,2)?"بررسی ":"نیازمند استعلام مجدد • ")+date(r.checked_at)+'</div>'+
               pairLinks(r)+'<small>'+(r.alert_sent?"هشدار ارسال شده":"ارسال هشدار تأیید نشده")+'</small>';
@@ -1031,14 +1095,14 @@
           ["آزاد .com • ۲ ساعت اخیر", freshCount("com"), "globe", "var(--blue)"],
           ["آزاد .ir • ۲ ساعت اخیر", freshCount("ir"), "pin", "var(--mint)"],
           [
-            "میانگین امتیاز",
+            "میانگین امتیاز اسکن",
             n ? +(data.reduce((a, r) => a + r.score, 0) / n).toFixed(1) : "—",
             "trend",
             palette("#b98fff"),
           ],
           [
-            "ممتاز (۸۵ به بالا)",
-            data.filter((r) => r.score >= 85).length,
+            "سرمایه‌گذاری ۸۵+",
+            data.filter((r) => evaluateName(r).total >= 85).length,
             "gem",
             palette("#fa82a6"),
           ],
@@ -1244,7 +1308,82 @@
               ],
             ];
       }
+      let pulse=null;
+      function showHealth(){
+        const c=fly?.coverage, h=pulse, lag=!h?.cron||Date.now()-h.cron>180000;
+        const check=ext=>!h?.sample?"بدون نمونه":fa(h[ext])+" از "+fa(h.sample)+" پاسخ قطعی";
+        const attention=lag||!online||!c?.complete||!h.sample||h.ir<h.sample||h.com<h.sample;
+        $("pulse").textContent=attention?"نیازمند بررسی":"عادی";
+        $("pulse").className=attention?"unsure":"ok";
+        $("signals").innerHTML=[
+          ["اجرای خودکار",date(h?.cron),lag?"تأخیر یا قطع گزارش":"چرخهٔ اخیر"],
+          ["ایرنیک",check("ir"),"آخرین اسکن خودکار"],
+          ["RDAP",check("com"),"آخرین اسکن خودکار"],
+          ["فلای‌نیک",c?fa(c.read)+" صفحه "+(c.pages&&c.read?"از "+fa(c.pages):""):"بدون گزارش","در انتظار تأیید: "+(h?fa(h.waiting):"—")],
+          ["تلگرام",date(h?.telegram?.lastSentClaim),"زمان ورود آخرین هشدار موفق به صف • در انتظار "+(h?fa(h.telegram.pending):"—")],
+          ["Supabase",online?"متصل":"بدون اتصال فعال",ready?fa(data.length)+" نتیجه در حافظه":"در انتظار دریافت"]
+        ].map(([key,value,note])=>`<div><b>${key}</b><br>${value}<small>${note}</small></div>`).join("");
+      }
+      function evaluateName(r){
+        const n=r.base, len=n.length, vowels=(n.match(/[aeiou]/g)||[]).length/len;
+        const hard=/[^aeiou]{3}|[aeiou]{3}/.test(n), repeat=/(.)\1/.test(n);
+        const ambiguity=/oo|ou|ee|gh|kh|ph|sh|ch/.test(n);
+        const roots=n.match(/tour|stay|trip|inn|pay|fin|cash|fund|data|code|bot|volt|ride|eco|shop|buy|cart|ship|cast|play|tune|vid|rah|bar|abr|ava|kala|pik|sun|web|film|lab|kit|host|hub|net|go|yar/g)||[];
+        const meaningful=["فارسی","پهلوی","کهن","معاصر"].includes(r.word_origin);
+        const both=online && inHours(r,2)&&r.ir_status==="available"&&r.com_status==="available";
+        const parts=[
+          ["تمایز ساختاری",Math.max(0,20-(roots.length>1?6:0)-(repeat?4:0)-(new Set(n).size<len-1?4:0)),20],
+          ["تلفظ",Math.max(0,(vowels>=.3&&vowels<=.55?15:9)-(hard?6:0)),15],
+          ["کوتاهی",15-3*(len-5),15],
+          ["نشانهٔ کاربرد تجاری",roots.length?15:meaningful?10:5,15],
+          ["سادگی تایپ",10-(repeat?4:0)-(ambiguity?3:0),10],
+          ["گسترهٔ کاربرد تقریبی",r.sector?(roots.length>1?6:meaningful&&!roots.length?10:8):3,10],
+          ["خوانایی لاتین",hard||ambiguity?2:5,5],
+          ["ریشهٔ فارسی",meaningful?5:0,5],
+          ["آزادی هم‌زمان",both?5:0,5]
+        ];
+        return {parts,total:parts.reduce((s,p)=>s+p[1],0),
+          reason:(meaningful?r.speech+" ("+r.word_origin+")":roots.length?"نشانهٔ کاربرد: "+roots.join(" + "):"نام کوتاه")+" • "+sectorFor(r)[1],
+          risk:hard?"تلفظ را با مشتری آزمایش کنید":ambiguity?"چند املای لاتین محتمل است":repeat?"احتمال حذف حرف تکراری":roots.length>1?"ترکیب عمومی و تمایز کمتر":!both?"آزادی پسوند دیگر تأیید نشده":"علامت تجاری بررسی نشده"};
+      }
+      function drawGold(){
+        showHealth();
+        const expanded=new Set([...$("goldList").querySelectorAll("details[open]")].map(el=>el.dataset.id));
+        const ranked=data.filter(r=>online && inHours(r,2)&&r[r.extension+"_status"]==="available"&&r.rank.total>=75)
+          .sort((a,b)=>b.rank.total-a.rank.total||Date.parse(b.checked_at)-Date.parse(a.checked_at));
+        const top=[], endings=new Set(), stems=new Set();
+        for(const r of ranked){
+          const tail=r.base.match(/(?:go|net|lab|plus|yar|no|kar|ban|bin|kit|hub)$/)?.[0];
+          const stem=tail?r.base.slice(0,-tail.length):r.base;
+          if((tail&&endings.has(tail))||stems.has(stem)||top.some(x=>x.base===r.base))continue;
+          stems.add(stem);
+          if(tail)endings.add(tail);
+          top.push(r);
+          if(top.length===5)break;
+        }
+        $("goldEmpty").textContent=top.length?"":!ready?"در انتظار دریافت داده‌ها…":!online?"اتصال قطع است. برای مشاهده فرصت‌ها داده‌ها را به‌روز کنید.":"در دو ساعت اخیر فرصتی با تأیید ثبت و امتیاز سرمایه‌گذاری ۷۵ به بالا نداریم.";
+        $("goldList").innerHTML=top.map(r=>{
+          const d=r.domain, model=r.rank;
+          return `<article class="pick"><div class="between"><b class="domain" dir="ltr">${d}</b><strong dir="ltr" class="ok">${fa(model.total)} / ۱۰۰</strong></div>
+          <p class="muted">${safe(model.reason)}</p>
+          <small class="ok">● آزاد در استعلام ${fa(Math.floor((Date.now()-Date.parse(r.checked_at))/60000))} دقیقه پیش</small>
+          <p>برآورد • <b>${fa(price(r))} ${r.unit}</b></p>
+          <small class="unsure">${model.risk}</small>
+          <details data-id="${d}" ${expanded.has(d)?"open":""}><summary>چرا این امتیاز؟</summary>${model.parts.map(([key,v,m])=>`<div class="between">${key}<b>${fa(v)} از ${fa(m)}</b></div>`).join("")}<small>برآورد قاعده‌محور است. دادهٔ فروش واقعی و بررسی حقوقی ندارد.</small></details>
+          <div class="flex"><a class="goBuy" target="_blank" rel="noopener noreferrer" href="${links(r)[0][1]}">بررسی و ثبت ↗</a><button data-gstar="${d}" class="mini" aria-label="نشان ${d}" aria-pressed="${favs.has(d)}">${favs.has(d)?"★":"☆"}</button><button data-gcompare="${d}" aria-label="مقایسه ${d}" aria-pressed="${selected.has(d)}" class="mini">${selected.has(d)?"✓":"+"}</button></div></article>`;
+        }).join("");
+      }
+      $("goldList").onclick=e=>{
+        const b=e.target.closest("button");if(!b)return;
+        const {gstar,gcompare}=b.dataset;
+        if(gcompare)toggleCompare(gcompare);
+        if(gstar){if(!favs.delete(gstar))favs.add(gstar);stats();render()}
+      };
+
+      $("quick").onclick=e=>{if(e.target.hash==="#health")$("health").open=true};
       function render() {
+        for(const r of data)r.rank=evaluateName(r);
+        drawGold();
         const q = state.q.toLowerCase().trim();
         filtered = data.filter(
           (r) =>
@@ -1261,6 +1400,7 @@
               .includes(q),
         );
         const sort = {
+          investor:(a,b)=>b.rank.total-a.rank.total,
           top: (a, b) => b.score - a.score,
           short: (a, b) => a.base.length - b.base.length,
           new: (a, b) =>
@@ -1290,7 +1430,7 @@
             return `<tr><td><button class="mini fav ${fav ? "chosen" : ""}" data-fav="${d}" aria-label="نشان ${d}" aria-pressed="${fav}">${fav ? "★" : "☆"}</button><br><button data-compare="${d}" aria-pressed="${selected.has(d)}">${selected.has(d)?"✓ مقایسه":"+ مقایسه"}</button></td>
  <td><div class="flex" dir="ltr"><span class="domain">${r.base}<span class="ok">.${r.extension}</span></span><button class="mini" aria-label="کپی ${d}" title="کپی سریع" data-copy="${d}">${icon("copy")}</button></div></td>
  <td>${r.speech}<br><small>${safe(r.word_origin || "ترکیبی")}</small></td><td>${title} <small>${key ? pct(percent) : ""}</small></td>
- <td><span class="tag" style="color:var(--${color})">${fa(s)}</span></td><td style="color:var(--${color})">${brand(s)}</td>
+ <td><span class="tag" style="color:var(--${color})">${fa(s)}</span> / <b class="ok">${fa(r.rank.total)}</b></td><td style="color:var(--${color})">${brand(s)}</td>
  <td><b>${fa(price(r))}</b> ${r.unit}</td><td class="muted">${date(r.checked_at)}<br><small class="${online&&inHours(r,2)?"":"oldCheck"}">${online&&inHours(r,2)?"استعلام تازه":"نیازمند بازبینی"}</small>${r.alert_sent?"<br>هشدار ارسال شد":""}</td>
  <td>${pairLinks(r)}</td></tr>`;
           })
@@ -1370,7 +1510,8 @@
             "تلفظ",
             "حوزه",
             "تقاضا (%)",
-            "امتیاز",
+            "امتیاز اسکن",
+            "امتیاز سرمایه‌گذاری",
             "برندینگ",
             "ارزش تخمینی",
             "واحد",
@@ -1389,6 +1530,7 @@
             sectorFor(r)[1],
             sectorFor(r)[2],
             r.score,
+            r.rank.total,
             brand(r.score),
             price(r),
             r.unit,
@@ -1674,6 +1816,7 @@
           .then(r=>r.ok?r.json():null).catch(()=>null).then(payload=>{
             if(current!==generation)return;
             fly=Array.isArray(payload?.items)?payload:null;
+            showHealth();
             extras();
           });
         const status = fetch(api + "/status", {
@@ -1748,6 +1891,7 @@
           $("refresh").disabled = false;
         }
         const info = await status;
+        if(current===generation){pulse=info;showHealth()}
         if (current === generation)
           $("last").textContent = "آخرین اسکن • " + date(info?.finished);
       }
@@ -1811,6 +1955,7 @@
         if(!document.hidden && !$("refresh").disabled && !$("scan").disabled){stats();render();extras();load()}
       });
       setInterval(() => {
+        if(!document.hidden){stats();render();extras()}
         if (!document.hidden && !$("scan").disabled) load();
       }, 60000);
     </script>
