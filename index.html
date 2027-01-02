@@ -629,6 +629,19 @@
       #coverage[hidden] {
         display: none;
       }
+
+      #desk {padding:16px 18px;margin:16px 0}
+      #desk .between{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+      #desk h3{margin:0}
+      #compareGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:12px}
+      #compareGrid article{border:1px solid var(--line);border-radius:14px;background:var(--sub);padding:14px;line-height:2;overflow-wrap:anywhere}
+      #compareGrid textarea{display:block;width:100%;margin-top:6px;padding:9px;border-radius:9px;background:var(--panel);color:var(--text);border:1px solid var(--line);font:inherit;resize:vertical}
+      .toolsRow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 18px;border-block-start:1px solid var(--line)}
+      .toolsRow select{max-width:100%}
+      #sourceHealth{font-size:13px;line-height:2;margin:10px 0}
+      #sourceHealth[data-warn=true],.oldCheck{color:var(--gold)}
+      #desk[hidden],#compareGrid[hidden]{display:none}
+      [data-compare]{font-size:12px;padding:4px 9px;min-height:32px}
     </style>
   </head>
   <body>
@@ -699,11 +712,18 @@
           hidden
           style="padding: 0 18px 14px"
         ></div>
-        <div id="special"></div>
+        <div id="sourceHealth" style="padding-inline:18px" role="status"></div><div id="special"></div>
         <p id="none" class="muted"></p>
         <div id="archive" hidden style="padding:0 18px 20px">
           <div class="between flex wrap"><h3 id="archiveCount"></h3>
           <input id="archiveSearch" type="search" placeholder="جستجو در فهرست فلای‌نیک" aria-label="جستجوی دامنه فلای‌نیک"></div>
+          <div class="toolsRow">
+            <select id="queueFilter" aria-label="فیلتر صف فلای‌نیک">
+              <option value="">همه دامنه‌ها</option><option value="high">امتیاز ۷۵ به بالا</option>
+              <option value="pending">در انتظار تأیید • ۷۵ به بالا</option><option value="available">آزاد با تأیید تازه</option>
+            </select>
+            <span id="queueStats" class="muted"></span>
+          </div>
           <p class="muted">نام‌های دیده‌شده در ۲۴ ساعت اخیر • فقط موارد دارای تأیید تازهٔ ایرنیک آزاد نمایش داده می‌شوند.</p>
           <div style="max-height:440px;overflow:auto"><table style="min-width:620px;width:100%">
             <thead style="position:sticky;top:0;background:var(--panel);z-index:1"><tr><th>دامنه</th><th>به‌روزرسانی تقریبی منبع</th><th>امتیاز</th><th>وضعیت ایرنیک</th><th>بررسی</th></tr></thead>
@@ -715,6 +735,12 @@
         <button class="flat" id="showAll">نمایش همه حوزه‌ها</button>
       </div>
       <section id="sectors" class="grid"></section>
+      <section class="box" id="desk" aria-label="میز مقایسه">
+        <div class="between wrap"><h3>میز مقایسه <span class="tag ok" id="selectedCount"></span></h3>
+        <button id="clearCompare" hidden>پاک کردن انتخاب‌ها</button></div>
+        <p class="muted" id="deskHelp">از جدول پایین تا ۳ دامنه انتخاب کنید. یادداشت‌ها فقط در این مرورگر ذخیره می‌شوند.</p>
+        <div id="compareGrid"></div>
+      </section>
       <section class="box results" id="results">
         <div class="between wrap heading">
           <div class="flex">
@@ -753,6 +779,15 @@
             title="بازنشانی فیلترها"
             aria-label="بازنشانی فیلترها"
           ></button>
+        </div>
+        <div class="toolsRow">
+          <select id="fresh" aria-label="تازگی استعلام">
+            <option value="">همه زمان‌ها</option><option value="1">یک ساعت اخیر</option><option value="6">۶ ساعت اخیر</option><option value="24">۲۴ ساعت اخیر</option>
+          </select>
+          <button id="both" aria-pressed="false">هر دو پسوند آزاد • ۲ ساعت اخیر</button>
+          <button id="notified" aria-pressed="false">هشدار ارسال‌شده</button>
+          <button id="toDesk">مشاهده مقایسه</button>
+          <span class="muted">ارزش تخمینی با هزینهٔ ثبت متفاوت است.</span>
         </div>
         <div class="scroller">
           <table>
@@ -883,7 +918,7 @@
       const sectorFor = (r) =>
         sectors.find((s) => r.sector === s[0]) || ["", "سایر", 0];
       const defaults = {
-        q: "",
+        q: "", fresh: "", both: false, notified: false,
         ext: "",
         star: false,
         min: 75,
@@ -899,13 +934,56 @@
         Object.assign(state, JSON.parse(localStorage.getItem("namgate-15")));
       } catch {}
       const favs = new Set(state.favs);
+      const selected = new Set((Array.isArray(state.selected)?state.selected:[]).filter(x=>/^[a-z]{5,8}\.(com|ir)$/.test(x)).slice(0,3));
+      const notes = state.notes || {};
+      function inHours(r,h) {
+        const age = Date.now()-Date.parse(r.checked_at);
+        return age>=0 && age<=h*3600000;
+      }
+      function drawDesk(){
+        $("selectedCount").textContent=fa(selected.size)+" از ۳";
+        $("clearCompare").hidden=!selected.size;
+        $("toDesk").disabled=!selected.size;
+        const grid=$("compareGrid");
+        for(const card of [...grid.children]) if(!selected.has(card.dataset.name)) card.remove();
+        for(const domain of selected){
+          let card=[...grid.children].find(c=>c.dataset.name===domain);
+          if(!card){
+            card=document.createElement("article");
+            card.dataset.name=domain;
+            card.innerHTML='<div class="between"><b dir="ltr" class="domain">'+safe(domain)+'</b><button aria-label="حذف '+safe(domain)+' از مقایسه">حذف</button></div><div class="details"></div><label>یادداشت شخصی<textarea maxlength="500" rows="2" placeholder="مثلاً کاربرد برند یا سقف پیشنهاد"></textarea></label>';
+            card.querySelector("button").onclick=()=>toggleCompare(domain);
+            const note=card.querySelector("textarea");
+            note.value=notes[domain]||"";
+            note.oninput=()=>{if(note.value) notes[domain]=note.value;else delete notes[domain];save()};
+            grid.append(card);
+          }
+          const r=data.find(x=>x.domain===domain);
+          card.querySelector(".details").innerHTML=!r||!online
+            ? '<p class="oldCheck">وضعیت فعلی قابل تأیید نیست.</p>'
+            : '<div class="between"><strong class="ok">'+fa(r.score)+' از ۱۰۰</strong><b>'+fa(price(r))+' '+r.unit+'</b></div>'+
+              '<div>'+safe(r.speech)+' • '+sectorFor(r)[1]+'</div><small>'+safe(r.ai_note||brand(r.score))+'</small>'+
+              '<div class="'+(inHours(r,2)?"muted":"oldCheck")+'">'+(inHours(r,2)?"بررسی ":"نیازمند استعلام مجدد • ")+date(r.checked_at)+'</div>'+
+              pairLinks(r)+'<small>'+(r.alert_sent?"هشدار ارسال شده":"ارسال هشدار تأیید نشده")+'</small>';
+        }
+      }
+      function toggleCompare(domain){
+        if(selected.has(domain)) selected.delete(domain);
+        else if(selected.size>=3) return toast("ابتدا یک دامنه از مقایسه حذف کنید");
+        else {selected.add(domain);toast("به میز مقایسه اضافه شد")}
+        render();
+      }
+      let online=false;
+      $("clearCompare").onclick=()=>{selected.clear();render()};
+      $("toDesk").onclick=()=>$("desk").scrollIntoView({block:"start"});
+      for(const id of ["both","notified"]) $(id).onclick=()=>{state[id]=!state[id];render()};
       function save() {
         try {
           localStorage.setItem(
             "namgate-15",
-            JSON.stringify({ ...state, favs: [...favs] }),
+            JSON.stringify({ ...state, favs: [...favs], selected:[...selected], notes }),
           );
-        } catch {}
+        } catch { toast("ذخیره در مرورگر ممکن نیست"); }
       }
       function toast(msg) {
         $("toast").textContent = msg;
@@ -927,10 +1005,11 @@
         const n = data.length,
           com = data.filter((r) => r.extension === "com").length,
           ir = n - com;
+        const freshCount = ext => online ? data.filter(r=>r.extension===ext && inHours(r,2) && r[ext+"_status"]==="available").length : "—";
         const values = [
           ["کل دامنه‌ها", n, "layers", "var(--mint)"],
-          ["آزاد .com", com, "globe", "var(--blue)"],
-          ["آزاد .ir", ir, "pin", "var(--mint)"],
+          ["آزاد .com • ۲ ساعت اخیر", freshCount("com"), "globe", "var(--blue)"],
+          ["آزاد .ir • ۲ ساعت اخیر", freshCount("ir"), "pin", "var(--mint)"],
           [
             "میانگین امتیاز",
             n ? +(data.reduce((a, r) => a + r.score, 0) / n).toFixed(1) : "—",
@@ -1150,6 +1229,9 @@
         filtered = data.filter(
           (r) =>
             (!state.ext || r.extension === state.ext) &&
+            (!state.fresh || inHours(r,+state.fresh)) &&
+            (!state.notified || r.alert_sent===true) &&
+            (!state.both || (online && inHours(r,2) && r.ir_status==="available" && r.com_status==="available")) &&
             (!state.star || favs.has(r.domain)) &&
             (!state.sector || state.sector === r.sector) &&
             r.score >= state.min &&
@@ -1168,6 +1250,8 @@
         filtered.sort(
           (a, b) => sort[state.sort](a, b) || a.domain.localeCompare(b.domain),
         );
+        drawDesk();
+        for(const id of ["both","notified"]) $(id).setAttribute("aria-pressed",!!state[id]);
         $("count").textContent = fa(filtered.length) + " نتیجه";
         $("score").textContent = fa(+state.min);
         $("star").setAttribute("aria-pressed", state.star);
@@ -1182,11 +1266,11 @@
               s = r.score,
               color = s >= 85 ? "mint" : s >= 80 ? "blue" : "gold",
               fav = favs.has(d);
-            return `<tr><td><button class="mini fav ${fav ? "chosen" : ""}" data-fav="${d}" aria-label="نشان ${d}" aria-pressed="${fav}">${fav ? "★" : "☆"}</button></td>
+            return `<tr><td><button class="mini fav ${fav ? "chosen" : ""}" data-fav="${d}" aria-label="نشان ${d}" aria-pressed="${fav}">${fav ? "★" : "☆"}</button><br><button data-compare="${d}" aria-pressed="${selected.has(d)}">${selected.has(d)?"✓ مقایسه":"+ مقایسه"}</button></td>
  <td><div class="flex" dir="ltr"><span class="domain">${r.base}<span class="ok">.${r.extension}</span></span><button class="mini" aria-label="کپی ${d}" title="کپی سریع" data-copy="${d}">${icon("copy")}</button></div></td>
  <td>${r.speech}<br><small>${safe(r.word_origin || "ترکیبی")}</small></td><td>${title} <small>${key ? pct(percent) : ""}</small></td>
  <td><span class="tag" style="color:var(--${color})">${fa(s)}</span></td><td style="color:var(--${color})">${brand(s)}</td>
- <td><b>${fa(price(r))}</b> ${r.unit}</td><td class="muted">${date(r.checked_at)}</td>
+ <td><b>${fa(price(r))}</b> ${r.unit}</td><td class="muted">${date(r.checked_at)}<br><small class="${online&&inHours(r,2)?"":"oldCheck"}">${online&&inHours(r,2)?"استعلام تازه":"نیازمند بازبینی"}</small>${r.alert_sent?"<br>هشدار ارسال شد":""}</td>
  <td>${pairLinks(r)}</td></tr>`;
           })
           .join("");
@@ -1198,10 +1282,10 @@
         save();
       }
       function sync() {
-        for (const id of ["q", "min", "sort"]) $(id).value = state[id];
+        for (const id of ["q", "min", "sort", "fresh"]) $(id).value = state[id];
         render();
       }
-      for (const id of ["q", "min", "sort"])
+      for (const id of ["q", "min", "sort", "fresh"])
         $(id).oninput = (e) => {
           state[id] = e.target.value;
           render();
@@ -1240,6 +1324,7 @@
       $("rows").onclick = async (e) => {
         const b = e.target.closest("button");
         if (!b) return;
+        if(b.dataset.compare) return toggleCompare(b.dataset.compare);
         const { copy, fav } = b.dataset;
         if (copy) {
           try {
@@ -1290,8 +1375,8 @@
             ...links(r).map((x) => x[1]),
             ...(r.extension === "ir" ? [""] : []),
             r.word_origin || "ترکیبی",
-            statusFa[r.ir_status],
-            statusFa[r.com_status],
+            online && inHours(r,2) ? statusFa[r.ir_status] : statusFa.unknown,
+            online && inHours(r,2) ? statusFa[r.com_status] : statusFa.unknown,
             r.ai_note,
           ]),
         ];
@@ -1327,7 +1412,7 @@
         if (!/^[a-z0-9-]{1,63}$/.test(base)) return "";
         return ["ir", "com"]
           .map((ext) => {
-            const state = r[ext + "_status"];
+            const state = (r.unit && !online) || (r.checked_at && !inHours(r,2)) ? "unknown" : r[ext + "_status"];
             const choices =
               ext === "ir"
                 ? [
@@ -1375,7 +1460,12 @@
         $("archive").hidden=tab!=="flynic"||!fly?.archive;
         if($("archive").hidden)return;
         const q=$("archiveSearch").value.trim().toLowerCase();
-        const matches=fly.archive.filter(r=>r.domain.includes(q));
+        const mode=$("queueFilter").value;
+        const high=r=>r.score>=75;
+        const pending=r=>high(r)&&r.status==="unknown";
+        const matches=fly.archive.filter(r=>r.domain.includes(q)&&(!mode||(mode==="high"?high(r):mode==="pending"?pending(r):r.status==="available")));
+        if(mode) matches.sort((a,b)=>b.score-a.score||b.listed-a.listed);
+        $("queueStats").textContent=fa(fly.archive.filter(high).length)+" با امتیاز ۷۵ به بالا • "+fa(fly.archive.filter(pending).length)+" در انتظار تأیید";
         $("archiveCount").textContent="فهرست فلای‌نیک • "+fa(matches.length)+" از "+fa(fly.archive.length);
         $("archiveRows").innerHTML=matches.map(r=>{
           const status=r.status==="available"?"آزاد":r.status==="registered"?"ثبت‌شده":r.checked?"نیازمند بازبینی":"بررسی نشده";
@@ -1383,6 +1473,7 @@
         }).join("");
       }
       $("archiveSearch").oninput=renderFly;
+      $("queueFilter").onchange=renderFly;
       function extras() {
         renderFly();
         for (const b of document.querySelectorAll("[data-tab]"))
@@ -1403,10 +1494,14 @@
             : tab === "expiry"
               ? "سررسید گذشته یا کمتر از ۲۴ ساعت • تاریخ بدون ساعت فقط تا امروز به وقت تهران • حداقل امتیاز ۵۰"
               : "آخرین بررسی‌ها به تفکیک دو پسوند • وضعیت نامشخص نشانهٔ آزاد بودن نیست.";
+        const health=$("sourceHealth"), c=fly?.coverage;
+        health.hidden=!["brands","flynic"].includes(tab);
+        health.dataset.warn=String(!c?.complete || Date.now()-c.at>150000);
+        health.textContent=!c?"گزارش دریافت در دسترس نیست.":!c.read?"دریافت فهرست ناموفق بود. دامنه‌های آرشیو از نوبت‌های قبلی هستند.":c.complete?"":"فقط بخشی از فهرست دریافت شد. تعداد نتایج مربوط به آرشیو است.";
         if(["brands","flynic"].includes(tab) && fly?.coverage){
           const c=fly.coverage, b=fly.browser;
-          $("hint").textContent += (c.source==="account"?" • حساب روی کلود ":" • دسترسی عمومی کلود ")+fa(c.read)+" از "+fa(c.pages)+" صفحه"+(c.reason==="login-required"?" (ادامه نیازمند ورود)":"")+
-            (c.complete?" • پوشش کامل این نوبت":" • پوشش ناقص")+(c.accountError?" • خطای اتصال حساب":"")+(Date.now()-c.at>150000?" • گزارش قدیمی":"")+(b?" • آخرین دریافت مرورگر "+fa(b.unique)+" دامنه در "+fa(b.read)+" صفحه • "+date(b.at)+(Date.now()-b.at>150000?" (قدیمی)":""):" • گزارشی از افزونه نیست");
+          $("hint").textContent += (c.source==="account"?" • حساب روی کلود ":" • دسترسی عمومی کلود ")+(c.read?fa(c.read)+" از "+fa(c.pages)+" صفحه":"بدون دریافت")+(c.reason==="login-required"?" (ادامه نیازمند ورود)":"")+
+            (c.complete?" • پوشش کامل این نوبت":" • پوشش ناقص")+(c.accountError?" • خطای اتصال حساب":"")+(Date.now()-c.at>150000?" • گزارش قدیمی":"")+(b?" • آخرین دریافت مرورگر "+fa(b.unique)+" دامنه در "+fa(b.read)+" صفحه • "+date(b.at)+(Date.now()-b.at>900000?" (قدیمی)":""):" • گزارشی از افزونه نیست");
         }
         $("coverage").hidden = tab !== "expiry" || !coverage;
         if (coverage) {
@@ -1508,7 +1603,7 @@
           for (let offset = 0; ;) {
             const res = await fetch(
               SUPABASE_URL +
-                "/rest/v1/found_domains?select=domain,extension,sector,score,checked_at,word_origin,ai_note,ir_status,com_status&is_available=eq.true&order=domain.asc&limit=500&offset=" +
+                "/rest/v1/found_domains?select=domain,extension,sector,score,checked_at,alert_sent,word_origin,ai_note,ir_status,com_status&is_available=eq.true&order=domain.asc&limit=500&offset=" +
                 offset,
               {
                 cache: "no-store",
@@ -1546,7 +1641,7 @@
                 unit: r.extension === "com" ? "دلار" : "تومان",
               };
             });
-          ready = true;
+          ready = true; online=true;
           if (extra) {
             [expiring, recent, [coverage]] = extra;
             extras();
@@ -1560,6 +1655,7 @@
           stats();
           render();
         } catch {
+          online=false;stats();render();extras();
           $("connection").className = "bad";
           $("connection").textContent = "قطع ارتباط با Supabase";
           if (!ready)
@@ -1628,6 +1724,9 @@
         stats();
         render();
       }).observe($("bars"));
+      document.addEventListener("visibilitychange",()=>{
+        if(!document.hidden && !$("refresh").disabled && !$("scan").disabled){stats();render();extras();load()}
+      });
       setInterval(() => {
         if (!document.hidden && !$("scan").disabled) load();
       }, 60000);
