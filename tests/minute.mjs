@@ -227,3 +227,16 @@ assert.deepEqual(orderedJobs(new Map(sampleJobs.map(j=>[j.base,j]))).map(j=>j.ba
 assert.deepEqual(orderedJobs(new Map()), []);
 assert.deepEqual(orderedJobs(new Map([["plain",sampleJobs[0]]])), [sampleJobs[0]]);
 console.log("Passed: FlyNic priority without duplicated jobs");
+const {wordSlot,wordList}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
+const clock=Date.now();
+const fixture={prepare:()=>({all:async()=>({results:[{kind:"word-eyvan",started:clock,summary:'{"ir_status":"available","com_status":"registered"}'}]})})};
+const bank=await wordList(fixture,clock);
+assert.equal(bank.length,24);
+assert.equal(new Set(bank.map(w=>w.base)).size,24);
+bank.forEach((w,i)=>{
+  assert.match(w.base,/^[a-z]{5,8}$/);
+  assert.equal(wordSlot(2*i).base,w.base);
+  assert.equal(w.ir_status,w.base==="eyvan"?"available":"unknown");
+});
+assert.equal((await wordList(fixture,clock+7200000))[1].ir_status,"unknown");
+console.log("Passed: Persian bank, rotation, independent status and stale results");

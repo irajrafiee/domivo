@@ -642,6 +642,10 @@
       #sourceHealth[data-warn=true],.oldCheck{color:var(--gold)}
       #desk[hidden],#compareGrid[hidden]{display:none}
       [data-compare]{font-size:12px;padding:4px 9px;min-height:32px}
+          #wordTools[hidden]{display:none}
+      #wordTools input{background:var(--sub);color:var(--text);border:1px solid var(--line);padding:10px 14px;border-radius:10px;min-width:0;max-width:100%;font:inherit}
+      #wordTools select{min-width:0}
+      [data-word]{flex:1;white-space:nowrap}
     </style>
   </head>
   <body>
@@ -698,6 +702,7 @@
       </section>
       <section id="insights" class="box">
         <div id="tabs">
+          <button data-tab="words">واژه‌های فارسی</button>
           <button data-tab="brands">برترین‌های فلای‌نیک</button>
           <button data-tab="flynic">تازه‌آزادهای فلای‌نیک</button>
           <button data-tab="picks" aria-pressed="true">
@@ -712,6 +717,14 @@
           hidden
           style="padding: 0 18px 14px"
         ></div>
+        <div class="toolsRow" hidden id="wordTools">
+          <input id="wordQ" type="search" aria-label="جستجوی واژه" placeholder="فارسی، لاتین، معنا یا کاربرد">
+          <select id="wordSector" aria-label="حوزه واژه"><option value="">همه حوزه‌ها</option></select>
+          <select id="wordExt" aria-label="آزادی پسوند"><option value="">همه وضعیت‌ها</option><option value="ir">آزاد .ir</option><option value="com">آزاد .com</option></select>
+          <select id="wordOrder" aria-label="ترتیب واژه‌ها"><option value="top">بیشترین امتیاز</option><option value="short">کوتاه‌ترین</option></select>
+          <span id="wordCount" class="tag ok"></span><button id="wordDesk">مشاهده میز مقایسه</button>
+          <small>برای مقایسه، دکمهٔ + کنار پسوند را بزنید.</small>
+        </div>
         <div id="sourceHealth" style="padding-inline:18px" role="status"></div><div id="special"></div>
         <p id="none" class="muted"></p>
         <div id="archive" hidden style="padding:0 18px 20px">
@@ -957,6 +970,13 @@
             note.value=notes[domain]||"";
             note.oninput=()=>{if(note.value) notes[domain]=note.value;else delete notes[domain];save()};
             grid.append(card);
+          }
+          const [base,ext]=domain.split(".");
+          const word=bank.find(w=>w.base===base);
+          if(word){
+            const candidate=wordDetail(word,ext);
+            card.querySelector(".details").innerHTML='<strong class="ok">'+safe(word.form)+' • '+fa(candidate.score)+' از ۱۰۰</strong><p>'+safe(word.meaning)+' • '+safe(word.use)+'</p>'+pairLinks(candidate)+'<small>آخرین بررسی • '+date(word.checked_at)+'</small>';
+            continue;
           }
           const r=data.find(x=>x.domain===domain);
           card.querySelector(".details").innerHTML=!r||!online
@@ -1251,6 +1271,7 @@
           (a, b) => sort[state.sort](a, b) || a.domain.localeCompare(b.domain),
         );
         drawDesk();
+        if(tab==="words")showWords();
         for(const id of ["both","notified"]) $(id).setAttribute("aria-pressed",!!state[id]);
         $("count").textContent = fa(filtered.length) + " نتیجه";
         $("score").textContent = fa(+state.min);
@@ -1427,7 +1448,7 @@
       }
       let coverage = null,
         fly = null,
-        tab = location.hash === "#brands" ? "brands" : location.hash === "#flynic" ? "flynic" : location.hash === "#expiry" ? "expiry" : "picks",
+        tab = location.hash === "#words" ? "words" : location.hash === "#brands" ? "brands" : location.hash === "#flynic" ? "flynic" : location.hash === "#expiry" ? "expiry" : "picks",
         expiring = [],
         recent = [];
       function expiryCard(r) {
@@ -1474,10 +1495,64 @@
       }
       $("archiveSearch").oninput=renderFly;
       $("queueFilter").onchange=renderFly;
+      let bank=[], wordError=false;
+      function normalizeWord(input){
+        return input.toLowerCase().replace(/ي/g,"ی").replace(/ك/g,"ک")
+          .replace(/آ/g,"ا").replace(/[\s\u200c\u064b-\u065f]/g,"");
+      }
+      function wordState(w,ext){
+        return !wordError && w.checked_at && Date.now()-w.checked_at<7200000
+          ? w[ext+"_status"] : "unknown";
+      }
+      function wordDetail(w,ext){
+        return { ...w, domain:w.base+"."+ext, extension:ext, score:w[ext+"_score"],
+          ir_status:wordState(w,"ir"),com_status:wordState(w,"com"),
+          checked_at:w.checked_at?new Date(w.checked_at).toISOString():null };
+      }
+      function showWords(){
+        $("wordTools").hidden=tab!=="words";
+        if(tab!=="words")return;
+        $("archive").hidden=true;
+        $("coverage").hidden=true;
+        $("sourceHealth").hidden=true;
+        $("hint").textContent="امتیاز نام از ۱۰۰ است. پیش از خرید، ثبت دامنه و علائم تجاری را بررسی کنید. اعتبار استعلام دو ساعت است.";
+        const q=normalizeWord($("wordQ").value).replace(/\.(ir|com)$/,"");
+        const group=$("wordSector").value, ext=$("wordExt").value;
+        const list=bank.filter(w=>(!group||group===w.sector)&&
+          (!ext||wordState(w,ext)==="available")&&
+          [w.form,w.base,w.meaning,w.use].some(x=>normalizeWord(x).includes(q)));
+        if($("wordOrder").value==="short")list.sort((a,b)=>a.base.length-b.base.length);
+        else list.sort((a,b)=>b.ir_score-a.ir_score);
+        $("wordCount").textContent=fa(list.length)+" از "+fa(bank.length);
+        $("none").textContent=wordError?"دریافت وضعیت‌ها ناموفق بود.":list.length?"":bank.length?"واژه‌ای با این فیلترها پیدا نشد.":"در حال دریافت واژه‌ها…";
+        $("special").innerHTML=list.map(w=>{
+          const a=wordDetail(w,"ir");
+          return `<article class="insight">
+            <div class="between"><strong style="font-size:19px">${safe(w.form)}</strong><span class="tag ok">${sectorFor(w)[1]}</span></div>
+            <div class="domain" dir="ltr">${safe(w.base)}</div>
+            <p>${safe(w.meaning)} • ${safe(w.use)}</p>
+            ${pairLinks(a)}
+            <small>${w.checked_at?"آخرین بررسی • "+date(w.checked_at):"در انتظار اولین بررسی"}</small>
+            <div class="flex wrap" style="margin-top:10px">${["ir","com"].map(ext=>{
+              const d=w.base+"."+ext;
+              return `<button data-word="${d}" aria-pressed="${selected.has(d)}" aria-label="مقایسه ${d}">${selected.has(d)?"✓":"+"} <bdi>.${ext}</bdi> • ${fa(w[ext+"_score"])}</button>`;
+            }).join("")}</div>
+          </article>`;
+        }).join("");
+      }
+      $("wordSector").insertAdjacentHTML("beforeend",sectors.map(([id,name])=>`<option value="${id}">${name}</option>`).join(""));
+      for(const id of ["wordQ","wordSector","wordExt","wordOrder"]) $(id).oninput=showWords;
+      $("special").addEventListener("click",e=>{
+        const button=e.target.closest("[data-word]");
+        if(button)toggleCompare(button.dataset.word);
+      });
+      $("wordDesk").onclick=()=>$("desk").scrollIntoView({block:"start"});
       function extras() {
         renderFly();
         for (const b of document.querySelectorAll("[data-tab]"))
           b.setAttribute("aria-pressed", b.dataset.tab === tab);
+        showWords();
+        if(tab==="words")return;
         const picks = [
           ...new Map(
             [...data]
@@ -1563,7 +1638,7 @@
           history.replaceState(
             null,
             "",
-            tab === "brands" ? "#brands" : tab === "flynic" ? "#flynic" : tab === "expiry" ? "#expiry" : location.pathname,
+            tab === "words" ? "#words" : tab === "brands" ? "#brands" : tab === "flynic" ? "#flynic" : tab === "expiry" ? "#expiry" : location.pathname,
           );
           extras();
         }
@@ -1582,11 +1657,19 @@
       }
 
       extras();
-      if (["expiry","flynic","brands"].includes(tab)) $("insights").scrollIntoView();
+      if (["words","expiry","flynic","brands"].includes(tab)) $("insights").scrollIntoView();
       let generation = 0;
       async function load() {
         const current = ++generation;
         $("refresh").disabled = true;
+        fetch(api+"/words",{cache:"no-store",signal:AbortSignal.timeout(9000)})
+          .then(r=>r.ok?r.json():null).catch(()=>null).then(words=>{
+            if(current!==generation)return;
+            wordError=!Array.isArray(words);
+            if(!wordError)bank=words.filter(w=>/^[a-z]{5,8}$/.test(w.base));
+            showWords();
+            drawDesk();
+          });
         fetch(api+"/flynic",{cache:"no-store",signal:AbortSignal.timeout(9000)})
           .then(r=>r.ok?r.json():null).catch(()=>null).then(payload=>{
             if(current!==generation)return;
@@ -1645,7 +1728,7 @@
           if (extra) {
             [expiring, recent, [coverage]] = extra;
             extras();
-          } else if(["brands","flynic"].includes(tab)){extras();} else {
+          } else if(["words","brands","flynic"].includes(tab)){extras();} else {
             $("coverage").hidden = true;
             $("special").replaceChildren();
             $("none").textContent = "دریافت بخش‌های ویژه ناموفق بود.";

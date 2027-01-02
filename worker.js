@@ -280,7 +280,59 @@ export function persian(slot) {
     .filter((x) => allowed(x.base + ".ir") && !/(.)\1\1/.test(x.base));
   return pool[Math.floor(slot / 3) % pool.length];
 }
+const wordBank = [
+  ["rahyab","راه‌یاب","پیداکنندهٔ راه","برنامهٔ مسیریابی برای سفرهای جاده‌ای",0],
+  ["eyvan","ایوان","فضای نیمه‌باز خانه","رزرو خانه‌های محلی با تأکید بر معماری ایرانی",0],
+  ["kashane","کاشانه","خانه و جای زندگی","اجارهٔ اقامتگاه خانوادگی برای سفرهای طولانی",0],
+  ["kavir","کویر","دشت خشک و بیابانی","رزرو تورهای شب‌مانی و رصد ستاره‌ها",0],
+  ["pasandaz","پس‌انداز","اندوخته","برنامهٔ هدف‌گذاری برای خریدهای آینده",1],
+  ["taraz","تراز","تعادل و سنجش","داشبورد مقایسهٔ درآمد و هزینهٔ ماهانه",1],
+  ["sanjesh","سنجش","اندازه‌گیری","مقایسهٔ ریسک سبدهای سرمایه‌گذاری",1],
+  ["darayi","دارایی","آنچه در مالکیت فرد است","ردیابی ارزش دارایی‌های شخصی",1],
+  ["binish","بینش","درک و شناخت","تبدیل داده‌های فروش به گزارش مدیریتی",2],
+  ["rozan","روزن","دریچهٔ کوچک","پنل یکپارچه برای دیدن وضعیت چند سرویس",2],
+  ["ravesh","روش","شیوهٔ انجام کار","خودکارسازی گردش کار تیم‌های کوچک",2],
+  ["payesh","پایش","بررسی پیوسته","هشدار قطعی و کندی وب‌سایت‌ها",2],
+  ["tavan","توان","نیرو و ظرفیت","مدیریت مصرف برق خانه و محل کار",3],
+  ["tabesh","تابش","پرتوافشانی","محاسبهٔ بازده پنل‌های خورشیدی",3],
+  ["badpa","بادپا","تندرو و چابک","ارسال سریع سفارش درون‌شهری",3],
+  ["rahbar","راهبر","هدایت‌کننده","هماهنگی مسیر رانندگان یک ناوگان",3],
+  ["golchin","گلچین","دست‌چین و برگزیده","فروشگاه محصولات منتخب سازندگان محلی",4],
+  ["baste","بسته","کالا یا هدیهٔ بسته‌بندی‌شده","سرویس جعبه‌های هدیهٔ سفارشی",4],
+  ["arzan","ارزان","کم‌قیمت","موتور یافتن تخفیف و مقایسهٔ قیمت",4],
+  ["kalayar","کالایار","ترکیب کالا و یار","دستیار انتخاب کالا بر اساس بودجه",4],
+  ["pezhvak","پژواک","بازتاب صدا","استودیوی تولید و انتشار پادکست",5],
+  ["navak","ناوک","تیر کوچک","رسانهٔ خبرهای کوتاه و هدفمند",5],
+  ["ahang","آهنگ","نوا و ریتم","کشف موسیقی بر اساس حال‌وهوای شنونده",5],
+  ["negar","نگار","نقش و تصویر","گالری دیجیتال برای تصویرگران مستقل",5],
+].map(([base,form,meaning,use,i]) => ({
+  base, form, meaning, use, word_origin: "فارسی", sector: Object.keys(sectors)[i],
+})).filter(w => allowed(w.base+".ir"));
+
+export function wordSlot(slot) {
+  // Shift the first slot each round so a fixed even/odd cooldown cannot
+  // permanently exclude the collection.
+  const n = wordBank.length, pos = slot % (2*n+1);
+  return pos < 2*n && pos%2===0 ? wordBank[pos/2] : persian(Math.floor(slot/2));
+}
+
+export async function wordList(db, now) {
+  const {results} = await db.prepare(
+    "SELECT kind,started,summary FROM scans WHERE kind LIKE 'word-%'"
+  ).all();
+  const cache = new Map(results.map(r=>[r.kind.slice(5),r]));
+  return wordBank.map(w=>{
+    const last=cache.get(w.base);
+    const fresh=last && last.started<=now && now-last.started<7200000;
+    const pair=fresh ? JSON.parse(last.summary) : {};
+    return {...w, ir_score:investment(w,"ir"), com_score:investment(w,"com"),
+      checked_at:last?.started || null, ir_status:pair.ir_status || "unknown",
+      com_status:pair.com_status || "unknown"};
+  });
+}
+
 function note(job) {
+  if (job.use) return "«"+job.form+"» به معنی "+job.meaning+"؛ مناسب برای "+job.use+".";
   const { base, meaning, form, sector } = job;
   const ratio = (base.match(/[aeiou]/g) || []).length / base.length;
   if (
@@ -950,7 +1002,7 @@ export async function run(env, time, manual = false) {
   }
   const jobs = new Map();
   if (config.modules.sector_opportunities) jobs.set(second.base, second);
-  const pick = persian(slot);
+  const pick = wordSlot(slot);
   jobs.set(pick.base, pick);
   for (const [index, w] of queue.entries()) {
     if (index > 0 && (index >= 3 || w.supplement_at || !w.auto_added)) break;
@@ -995,6 +1047,12 @@ export async function run(env, time, manual = false) {
       com_status: s.com.status,
       checked_at: new Date().toISOString(),
     };
+    if (job.use) {
+      await env.STATUS.prepare(
+        "INSERT INTO scans(kind,started,summary) VALUES(?,?,?) ON CONFLICT(kind) DO UPDATE SET started=excluded.started,summary=excluded.summary WHERE started<excluded.started"
+      ).bind("word-"+base, Date.parse(shared.checked_at), JSON.stringify(shared)).run()
+        .catch(()=>result.errors.push("word-cache"));
+    }
     if (!job.private) result.pairs.push({ base, ...shared });
     if (job.watch) {
       try {
@@ -1251,6 +1309,8 @@ export default {
         })),
       );
     try {
+      if (path === "/words" && req.method === "GET")
+        return json(await wordList(env.STATUS, Date.now()));
       if (path === "/flynic/import" && req.method === "POST")
         return await browserFeed(req, env);
       if (path === "/flynic") {
