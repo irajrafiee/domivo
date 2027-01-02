@@ -920,6 +920,15 @@ export async function reserveAlerts(db, rows, time) {
   );
   return rows.filter((_, i) => claims[i].meta.changes === 1);
 }
+// Give one queued FlyNic name the first registry request. Keep all other
+// jobs in order and share the same cooldown and alert locks.
+export function orderedJobs(jobs) {
+  const list = [...jobs.values()];
+  const i = list.findIndex(job => job.fly);
+  if (i > 0) list.unshift(...list.splice(i, 1));
+  return list;
+}
+
 export async function run(env, time, manual = false) {
   const slot = Math.floor(time / 60000) + (manual ? 37 : 0),
     min = Number(env.MIN_SCORE_ALERT || config.min_score_alert);
@@ -964,9 +973,9 @@ export async function run(env, time, manual = false) {
     if (!blocked.has("ir")) {
       selected = (
         await env.STATUS.prepare(
-          "SELECT domain FROM flynic WHERE listed>? AND checked<? AND score>0 AND (score>=? OR (checked=0 AND domain IN (SELECT domain FROM domain_alerts WHERE state='sent'))) ORDER BY checked,score DESC,listed DESC LIMIT 2",
+          "SELECT domain FROM flynic WHERE listed>? AND (checked<? OR (status='unknown' AND checked<?)) AND score>0 AND (score>=? OR (checked=0 AND domain IN (SELECT domain FROM domain_alerts WHERE state='sent'))) ORDER BY checked,score DESC,listed DESC LIMIT 2",
         )
-          .bind(time - 86400000, time - 3600000, min)
+          .bind(time - 86400000, time - 3600000, time - 300000, min)
           .all()
       ).results;
       for (const fly of selected) {
@@ -977,7 +986,7 @@ export async function run(env, time, manual = false) {
   }
   const batch = [],
     pending = [];
-  for (const job of jobs.values()) {
+  for (const job of orderedJobs(jobs)) {
     const { base, sector } = job;
     if ((job.watch || job.fly) && blocked.has("ir")) continue;
     const s = await pair(base, env, blocked);
@@ -1116,7 +1125,7 @@ export async function run(env, time, manual = false) {
         "UPDATE flynic SET checked=?,status=? WHERE domain=?",
       )
         .bind(
-          checked.ir_status === "unknown" ? time - 3300000 : time,
+          time,
           checked.ir_status,
           fly.domain,
         )

@@ -199,7 +199,7 @@ const expired = await accountFly(
 );
 assert.equal(expired.coverage.reason, "http-401");
 console.log("Passed: account feed, four pages and expired access");
-const { flyBrand } = await import(
+const { flyBrand, orderedJobs } = await import(
   "data:text/javascript;base64," + Buffer.from(source).toString("base64")
 );
 for (const [name, score] of Object.entries({
@@ -222,3 +222,8 @@ for (const [name, score] of Object.entries({
 }
 assert.ok(flyBrand("paynova.ir").score >= 75);
 console.log("Passed: FlyNic brand calibration and exclusions");
+const sampleJobs = [{base:"plain"}, {base:"first",fly:true}, {base:"second",fly:true}];
+assert.deepEqual(orderedJobs(new Map(sampleJobs.map(j=>[j.base,j]))).map(j=>j.base), ["first","plain","second"]);
+assert.deepEqual(orderedJobs(new Map()), []);
+assert.deepEqual(orderedJobs(new Map([["plain",sampleJobs[0]]])), [sampleJobs[0]]);
+console.log("Passed: FlyNic priority without duplicated jobs");

@@ -60,13 +60,16 @@ async function tick(id) {
         args: [i],
       });
       if (!item.result) throw Error();
-      pages = item.result.pages;
+      pages = Math.min(10, item.result.pages);
+      if (!Number.isInteger(pages) || pages < i || !item.result.rows.length ||
+          (i < item.result.pages && item.result.rows.length !== 20)) throw Error();
       rows.push(...item.result.rows);
     }
     const response = await fetch(
       "https://namgate-v15.iraj-rafiee-maz.workers.dev/flynic/import",
       {
         method: "POST",
+        redirect: "error",
         headers: { "X-Feed-Key": FEED_KEY, "Content-Type": "application/json" },
         body: JSON.stringify({ pages, rows }),
       },
